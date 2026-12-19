@@ -68,7 +68,7 @@ bot_config.json      Pengaturan bot (tidak masuk git)
 ```
 
 Catatan: `bot.py` dan `bot_config.json` harus tetap di folder utama karena dipakai
-aplikasi desktop Rea. `bot.py` juga dipanggil oleh Termux dan `start_silent.vbs`.
+aplikasi desktop Rea. `bot.py` juga dipanggil oleh `start_silent.vbs`.
 
 ## Persiapan
 
@@ -82,7 +82,7 @@ aplikasi desktop Rea. `bot.py` juga dipanggil oleh Termux dan `start_silent.vbs`
    python bot.py
    ```
 
-Di Termux perintahnya sama. `/pc`, `/build`, dan `/riset_dalam` hanya untuk PC Windows.
+Bot ini dijalankan di PC Windows.
 
 ## Memasang Auto Skim
 

@@ -1,6 +1,6 @@
 """Titik masuk bot Yukinoshita.
 
-Nama file ini jangan diubah: dipanggil oleh aplikasi desktop Rea, Termux,
+Nama file ini jangan diubah: dipanggil oleh aplikasi desktop Rea
 dan start_silent.vbs. Kode bot ada di folder yukinoshita_bot/.
 """
 

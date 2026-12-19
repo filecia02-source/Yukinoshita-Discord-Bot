@@ -3275,7 +3275,7 @@ class YukinoshitaBot(discord.Client):
         await self._start_skim()
 
     async def _start_skim(self) -> None:
-        """Skim butuh Chrome di PC, jadi tidak dinyalakan di Termux."""
+        """Skim butuh Chrome di PC Windows."""
         if os.name != "nt" or not AI_CLIENTS or self.history_import_requested:
             return
         try:
