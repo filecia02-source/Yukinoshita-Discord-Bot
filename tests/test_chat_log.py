@@ -1,0 +1,64 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from yukinoshita_bot.chat_log import ChatLogMessage, ChatLogStore
+from yukinoshita_bot.bot import strip_source_footer
+
+
+class ChatLogStoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.previous_database = os.environ.get("REA_CHAT_LOG_DB")
+        os.environ["REA_CHAT_LOG_DB"] = str(
+            Path(self.directory.name) / "rea-quickchat.sqlite3"
+        )
+
+    def tearDown(self) -> None:
+        if self.previous_database is None:
+            os.environ.pop("REA_CHAT_LOG_DB", None)
+        else:
+            os.environ["REA_CHAT_LOG_DB"] = self.previous_database
+        self.directory.cleanup()
+
+    def test_external_message_ids_make_discord_import_idempotent(self) -> None:
+        answer = (
+            "Jawaban utama.\n\n**Sumber Referensi:**\n"
+            "• [Situs resmi](<https://example.com>)"
+        )
+        entry = ChatLogMessage(
+            bot_id="yukinoshita",
+            guild_id="1",
+            guild_name="Server",
+            channel_id="2",
+            channel_name="general",
+            author_id="3",
+            author_name="Mir",
+            role="user",
+            content=answer,
+            created_at=100,
+            discord_message_id="message-1",
+            source="discord_history",
+        )
+
+        with ChatLogStore() as store:
+            self.assertEqual(store.add_many([entry]), 1)
+            self.assertEqual(store.add_many([entry]), 0)
+
+        database = sqlite3.connect(os.environ["REA_CHAT_LOG_DB"])
+        try:
+            row = database.execute(
+                "SELECT COUNT(*), content FROM bot_chat_logs WHERE discord_message_id = ?",
+                ("message-1",),
+            ).fetchone()
+        finally:
+            database.close()
+        self.assertEqual(row[0], 1)
+        self.assertEqual(row[1], answer)
+        self.assertEqual(strip_source_footer(answer), "Jawaban utama.")
+
+
+if __name__ == "__main__":
+    unittest.main()

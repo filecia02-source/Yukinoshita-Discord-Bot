@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Riwayat skim Yukinoshita</title>
+    <link rel="stylesheet" href="riwayat.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Riwayat skim</h1>
+      <input id="search" type="search" placeholder="Cari nama atau item ID" aria-label="Cari nama atau item ID" />
+      <select id="filter" aria-label="Saring">
+        <option value="semua">Semua</option>
+        <option value="beda">Beda pendapat</option>
+        <option value="belum">Belum kamu tandai</option>
+        <option value="revision">Saran Revision</option>
+        <option value="checked">Saran Checked</option>
+        <option value="ragu">Ragu</option>
+        <option value="saran">Disetujui lewat tombol</option>
+      </select>
+      <button id="copy" type="button">Salin item ID</button>
+      <span id="count" role="status"></span>
+    </header>
+    <main id="list"></main>
+    <script src="riwayat.js"></script>
+  </body>
+</html>

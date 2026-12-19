@@ -1,0 +1,27 @@
+# Rahasia
+.env
+.env.*
+!.env.example
+
+# Data pribadi bot (memori, riwayat chat, plan kerja)
+data/
+arsip/
+bot_config.json
+extension/config.local.json
+long_term_memory.json
+server_memories.json
+custom_reminders.json
+daily_plan.json
+daily_plans.json
+chat_history.json
+report_config.json
+*.json.tmp
+*.sqlite3
+
+# Python & lokal
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+.pytest_cache/
+.coverage
