@@ -7,22 +7,42 @@
     <link rel="stylesheet" href="riwayat.css" />
   </head>
   <body>
-    <header>
-      <h1>Riwayat skim</h1>
-      <input id="search" type="search" placeholder="Cari nama atau item ID" aria-label="Cari nama atau item ID" />
-      <select id="filter" aria-label="Saring">
-        <option value="semua">Semua</option>
-        <option value="beda">Beda pendapat</option>
-        <option value="belum">Belum kamu tandai</option>
-        <option value="revision">Saran Revision</option>
-        <option value="checked">Saran Checked</option>
-        <option value="ragu">Ragu</option>
-        <option value="saran">Disetujui lewat tombol</option>
-      </select>
-      <button id="copy" type="button">Salin item ID</button>
-      <span id="count" role="status"></span>
+    <header class="top">
+      <div class="brand">
+        <span class="logo">Y</span>
+        <div>
+          <h1>Riwayat skim Yukinoshita</h1>
+          <p class="sub">Semua item yang sudah dinilai. Yukinoshita hanya memberi saran: Revision dan Checked baru ditandai setelah kamu setujui.</p>
+        </div>
+      </div>
+      <div class="legend" aria-label="Arti warna">
+        <span class="chip revision">Revision</span><span>perlu diperbaiki</span>
+        <span class="chip checked">Checked</span><span>gambar sudah benar</span>
+        <span class="chip ragu">Ragu</span><span>cek sendiri</span>
+      </div>
     </header>
-    <main id="list"></main>
+
+    <nav id="tabs" class="tabs" role="tablist"></nav>
+
+    <section class="panel">
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="Cari nama item atau item ID" aria-label="Cari nama item atau item ID" />
+        <div class="spacer"></div>
+        <label class="pickall" id="pickAllWrap"><input id="pickAll" type="checkbox" /> Pilih semua di halaman ini</label>
+        <button id="approveSelected" type="button" class="btn primary">Setujui yang dipilih</button>
+        <button id="copy" type="button" class="btn">Salin item ID</button>
+        <div class="pager">
+          <button id="prev" type="button" class="btn small" aria-label="Halaman sebelumnya">‹</button>
+          <span id="count" role="status"></span>
+          <button id="next" type="button" class="btn small" aria-label="Halaman berikutnya">›</button>
+        </div>
+      </div>
+      <div class="info">
+        <strong id="infoTitle"></strong>
+        <p id="infoText"></p>
+      </div>
+      <main id="list" class="grid"></main>
+    </section>
     <script src="riwayat.js"></script>
   </body>
 </html>

@@ -1,72 +1,336 @@
-const list = document.getElementById("list");
-const count = document.getElementById("count");
-const search = document.getElementById("search");
-const filter = document.getElementById("filter");
+const $ = (id) => document.getElementById(id);
+const list = $("list");
+const count = $("count");
+const search = $("search");
+const tabsBar = $("tabs");
+const approveSelected = $("approveSelected");
+const pickAll = $("pickAll");
+const PAGE_SIZE = 24;
+
 let items = [];
 let visible = [];
+let jobs = {}; // status penandaan dari tab pekerja, per itemId
+let tab = "perlu";
+let page = 0;
+const picked = new Set(); // item yang dipilih untuk disetujui bersama
+const dropped = new Map(); // itemId -> alasan yang kamu buang sebelum menyetujui
 
 const node = (tag, className, text) => {
   const element = document.createElement(tag);
   if (className) element.className = className;
-  if (text) element.textContent = text;
+  if (text !== undefined) element.textContent = text;
   return element;
 };
-
-const FILTERS = {
-  semua: () => true,
-  beda: (i) => i.mark && i.status !== "ragu" && i.mark !== i.status,
-  belum: (i) => !i.mark,
-  saran: (i) => i.mark && i.markSource === "saran",
+const send = async (route, extra) => {
+  const reply = await chrome.runtime.sendMessage({ route, ...extra });
+  if (!reply?.ok) throw new Error(reply?.error || "tidak ada jawaban");
+  return reply.state;
 };
 
-function render() {
-  const query = search.value.trim().toLowerCase();
-  const matches = FILTERS[filter.value] || ((i) => i.status === filter.value);
-  visible = items.filter((i) => matches(i) && (!query || `${i.itemId} ${i.name}`.toLowerCase().includes(query)));
-  count.textContent = `${visible.length} dari ${items.length} item`;
-  list.replaceChildren(
-    ...visible.map((i) => {
-      const card = node("article");
-      const image = node("img");
-      image.src = i.imageUrl;
-      image.alt = "";
-      image.loading = "lazy";
-      const body = node("div");
-      const link = node("a", "", i.name);
-      link.href = i.url;
-      link.target = "_blank";
-      link.rel = "noreferrer";
-      body.append(
-        link,
-        node("p", "meta", `#${i.itemId} · ${i.judgedAt.slice(0, 16).replace("T", " ")}`),
-        node("span", `tag ${i.status}`, `Dia: ${i.status}`),
-        node("span", `tag ${i.mark || ""}`, i.mark ? `Kamu: ${i.mark}` : "Belum ditandai"),
-      );
-      const reason = [i.reasons.join(", "), i.note].filter(Boolean).join(" — ");
-      if (reason) body.append(node("p", "meta", reason));
-      card.append(image, body);
-      return card;
+// Saran Revision dan Checked sama-sama menunggu persetujuanmu. Ragu ditandai sendiri.
+const needsApproval = (i) => ["revision", "checked"].includes(i.status) && !i.mark && !i.dismissed;
+const busy = (i) => ["menunggu", "proses"].includes(jobs[i.itemId]?.status);
+const reasonsFor = (i) => i.reasons.filter((r) => !dropped.get(i.itemId)?.has(r));
+const LABEL = { revision: "Revision", checked: "Checked", ragu: "Ragu" };
+
+// Urutan tab, isi, dan penjelasan singkat untuk orang yang baru pakai.
+const TABS = [
+  {
+    key: "perlu",
+    label: "Perlu disetujui",
+    match: needsApproval,
+    title: "Saran Revision dan Checked yang menunggu persetujuanmu",
+    text:
+      "Cek gambarnya. Untuk Revision, klik alasan yang tidak cocok untuk membuangnya. Tekan Setujui, lalu tab pekerja " +
+      "kyou.id di jendela belakang menandainya persis seperti kamu menekan tombolnya. Tolak kalau sarannya salah.",
+  },
+  {
+    key: "revision",
+    label: "Saran Revision",
+    match: (i) => i.status === "revision",
+    title: "Semua yang menurut Yukinoshita perlu Revision",
+    text: "Termasuk yang sudah kamu setujui, tolak, atau tandai sendiri.",
+  },
+  {
+    key: "checked",
+    label: "Saran Checked",
+    match: (i) => i.status === "checked",
+    title: "Menurut Yukinoshita gambarnya sudah benar",
+    text: "Checked hanya ditandai setelah kamu tekan Setujui. Yang belum disetujui juga ada di tab Perlu disetujui.",
+  },
+  {
+    key: "ragu",
+    label: "Ragu",
+    match: (i) => i.status === "ragu",
+    title: "Yukinoshita tidak yakin",
+    text: "Alasannya ada di catatan kartu. Cek dan tandai sendiri di kyou.id.",
+  },
+  {
+    key: "beda",
+    label: "Beda pendapat",
+    match: (i) => i.mark && i.status !== "ragu" && i.mark !== i.status,
+    title: "Tandamu berbeda dari saran Yukinoshita",
+    text: "Bahan untuk memperbaiki aturan skim. Kirim contoh dari sini kalau ada pola yang sering salah.",
+  },
+  {
+    key: "saran",
+    label: "Disetujui",
+    match: (i) => i.mark && i.markSource === "saran",
+    title: "Saran yang ditandai lewat tombol Setujui",
+    text: "Sudah tercatat di kyou.id atas namamu.",
+  },
+  {
+    key: "ditolak",
+    label: "Ditolak",
+    match: (i) => i.dismissed,
+    title: "Saran Revision yang kamu tolak",
+    text: "Tidak ditandai apa pun. Tekan Batalkan kalau berubah pikiran.",
+  },
+  { key: "semua", label: "Semua", match: () => true, title: "Semua item yang pernah dinilai", text: "Terbaru di atas." },
+];
+const currentTab = () => TABS.find((t) => t.key === tab) || TABS[0];
+
+// Ikon garis sederhana, tanpa data dari luar.
+const ICON = {
+  image:
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>',
+  open:
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3h7v7M10 14 21 3M21 14v7H3V3h7"/></svg>',
+};
+const iconLink = (svg, href, title) => {
+  const a = node("a", "icon");
+  a.innerHTML = svg;
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noreferrer";
+  a.title = title;
+  a.setAttribute("aria-label", title);
+  return a;
+};
+
+async function approve(chosen) {
+  const ready = chosen.filter((i) => needsApproval(i) && !busy(i) && (i.status === "checked" || reasonsFor(i).length));
+  if (!ready.length) return;
+  try {
+    await send("approve", {
+      items: ready.map((i) => ({ itemId: i.itemId, name: i.name, mark: i.status, reasons: i.status === "revision" ? reasonsFor(i) : [] })),
+    });
+    ready.forEach((i) => picked.delete(i.itemId));
+    await refreshJobs();
+  } catch (error) {
+    count.textContent = `Gagal menyetujui: ${error.message}`;
+  }
+}
+
+async function dismiss(item, value) {
+  try {
+    await send("dismiss", { body: { itemId: item.itemId, dismissed: value } });
+    item.dismissed = value;
+    picked.delete(item.itemId);
+    render();
+  } catch (error) {
+    count.textContent = `Gagal: ${error.message}`;
+  }
+}
+
+function reasonChips(i) {
+  const box = node("div", "reasons");
+  if (!needsApproval(i) || busy(i)) {
+    i.reasons.forEach((r) => box.append(node("span", "chip reason", r)));
+    return box;
+  }
+  // Klik alasan untuk membuangnya sebelum disetujui.
+  for (const reason of i.reasons) {
+    const off = dropped.get(i.itemId)?.has(reason);
+    const label = node("label", off ? "off" : "", reason);
+    label.title = off ? "Klik untuk memakai alasan ini lagi" : "Klik untuk membuang alasan ini";
+    label.addEventListener("click", () => {
+      const set = dropped.get(i.itemId) || new Set();
+      set.has(reason) ? set.delete(reason) : set.add(reason);
+      dropped.set(i.itemId, set);
+      render();
+    });
+    box.append(label);
+  }
+  return box;
+}
+
+function actions(i) {
+  const bar = node("div", "actions");
+  bar.append(
+    iconLink(ICON.image, i.imageUrl.replace("/thumbnail/", "/"), "Lihat gambar penuh"),
+    iconLink(ICON.open, i.url, "Buka halaman item"),
+  );
+  if (i.dismissed) {
+    const undo = node("button", "icon double", "Batalkan tolak");
+    undo.type = "button";
+    undo.addEventListener("click", () => dismiss(i, false));
+    bar.append(undo);
+    return bar;
+  }
+  if (!needsApproval(i)) return bar;
+  const yes = node("button", `icon approve ${i.status}`, "✓ Setujui");
+  yes.type = "button";
+  yes.title = i.status === "checked" ? "Tandai Checked di kyou.id" : "Tandai Revision di kyou.id dengan alasan yang menyala";
+  yes.disabled = busy(i) || (i.status === "revision" && !reasonsFor(i).length);
+  yes.addEventListener("click", () => approve([i]));
+  const no = node("button", "icon reject", "✕ Tolak");
+  no.type = "button";
+  no.title = "Saran salah, jangan ditandai";
+  no.disabled = busy(i);
+  no.addEventListener("click", () => dismiss(i, true));
+  bar.append(yes, no);
+  return bar;
+}
+
+function card(i) {
+  const box = node("article", "card");
+  if (picked.has(i.itemId)) box.classList.add("picked");
+  const image = node("img", "thumb");
+  image.src = i.imageUrl;
+  image.alt = "";
+  image.loading = "lazy";
+  box.append(image, node("span", `chip ${i.status} verdict`, LABEL[i.status] || i.status));
+  if (needsApproval(i) && !busy(i)) {
+    const pick = node("input", "pick");
+    pick.type = "checkbox";
+    pick.title = "Pilih untuk disetujui bersama";
+    pick.checked = picked.has(i.itemId);
+    pick.addEventListener("change", () => {
+      pick.checked ? picked.add(i.itemId) : picked.delete(i.itemId);
+      render();
+    });
+    box.append(pick);
+  }
+
+  const body = node("div", "body");
+  const name = node("a", "name", i.name);
+  name.href = i.url;
+  name.target = "_blank";
+  name.rel = "noreferrer";
+  name.title = i.name;
+  const meta = node("div", "meta");
+  meta.append(node("span", "", `#${i.itemId}`));
+  if (i.category) meta.append(node("span", "chip cat", i.category));
+  if (i.imageCount) meta.append(node("span", "", `${i.imageCount} gambar`));
+  body.append(name, meta, reasonChips(i));
+  if (i.note) body.append(node("div", "note", `“${i.note}”`));
+
+  const mine = node("div", "mine");
+  const when = i.judgedAt.slice(0, 16).replace("T", " ");
+  if (i.mark) {
+    mine.append("Tandamu: ", node("b", "", LABEL[i.mark] || i.mark), i.markSource === "saran" ? " (lewat Setujui)" : "");
+  } else {
+    mine.append(i.dismissed ? "Saran ditolak" : "Belum ditandai di kyou.id");
+  }
+  mine.append(` · dinilai ${when}`);
+  body.append(mine);
+
+  const job = jobs[i.itemId];
+  const JOB_TEXT = { menunggu: "⏳ Menunggu giliran tab pekerja", proses: "🔄 Sedang ditandai…", ok: "✅", gagal: "❌ Gagal:" };
+  if (job) body.append(node("div", `job ${job.status}`, `${JOB_TEXT[job.status] || job.status} ${job.message || ""}`.trim()));
+  body.append(actions(i));
+  box.append(body);
+  return box;
+}
+
+function renderTabs() {
+  tabsBar.replaceChildren(
+    ...TABS.map((t) => {
+      const button = node("button", "", `${t.label} (${items.filter(t.match).length})`);
+      button.type = "button";
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-selected", String(t.key === tab));
+      button.addEventListener("click", () => {
+        tab = t.key;
+        page = 0;
+        render();
+      });
+      return button;
     }),
   );
 }
 
+function render() {
+  const query = search.value.trim().toLowerCase();
+  const current = currentTab();
+  visible = items.filter((i) => current.match(i) && (!query || `${i.itemId} ${i.name}`.toLowerCase().includes(query)));
+  const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  page = Math.min(page, pages - 1);
+  const shown = visible.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  renderTabs();
+  $("infoTitle").textContent = current.title;
+  $("infoText").textContent = current.text;
+  count.textContent = visible.length
+    ? `${page * PAGE_SIZE + 1}–${page * PAGE_SIZE + shown.length} dari ${visible.length} · hal ${page + 1}/${pages}`
+    : "0 item";
+  $("prev").disabled = page === 0;
+  $("next").disabled = page >= pages - 1;
+
+  const selectable = shown.filter((i) => needsApproval(i) && !busy(i));
+  const approving = tab === "perlu";
+  $("pickAllWrap").style.display = approving ? "" : "none";
+  pickAll.checked = selectable.length > 0 && selectable.every((i) => picked.has(i.itemId));
+  const chosen = items.filter((i) => picked.has(i.itemId) && needsApproval(i) && !busy(i));
+  approveSelected.style.display = approving ? "" : "none";
+  approveSelected.disabled = !chosen.length;
+  approveSelected.textContent = `Setujui yang dipilih (${chosen.length})`;
+
+  list.replaceChildren(...shown.map(card));
+  if (!shown.length)
+    list.append(node("p", "empty", items.length ? "Tidak ada item di sini." : "Belum ada item yang dinilai."));
+}
+
 async function load() {
-  count.textContent = "Memuat…";
   try {
-    const reply = await chrome.runtime.sendMessage({ route: "history" });
-    if (!reply?.ok) throw new Error(reply?.error || "tidak ada jawaban");
-    items = reply.state.items;
+    items = (await send("history")).items;
     render();
-    if (!items.length) list.append(node("p", "", "Belum ada item yang dinilai."));
   } catch (error) {
-    count.textContent = `Tidak bisa memuat. Pastikan Yukinoshita jalan di PC ini. (${error.message})`;
+    count.textContent = "";
+    list.replaceChildren(node("p", "empty", `Tidak bisa memuat. Pastikan Yukinoshita jalan di PC ini. (${error.message})`));
   }
 }
 
-search.addEventListener("input", render);
-filter.addEventListener("change", render);
-document.getElementById("copy").addEventListener("click", async () => {
+// Pantau tab pekerja. Kalau ada item yang selesai, muat ulang supaya tandanya terlihat.
+async function refreshJobs() {
+  try {
+    const fresh = (await send("jobs")).jobs || {};
+    const finished = Object.values(fresh).some(
+      (j) => j.status !== jobs[j.itemId]?.status && ["ok", "gagal"].includes(j.status),
+    );
+    jobs = fresh;
+    if (finished) await load();
+    else render();
+  } catch {}
+}
+
+search.addEventListener("input", () => {
+  page = 0;
+  render();
+});
+$("prev").addEventListener("click", () => {
+  page -= 1;
+  render();
+  scrollTo({ top: 0 });
+});
+$("next").addEventListener("click", () => {
+  page += 1;
+  render();
+  scrollTo({ top: 0 });
+});
+pickAll.addEventListener("change", () => {
+  const shown = visible.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).filter((i) => needsApproval(i) && !busy(i));
+  shown.forEach((i) => (pickAll.checked ? picked.add(i.itemId) : picked.delete(i.itemId)));
+  render();
+});
+approveSelected.addEventListener("click", () => approve(items.filter((i) => picked.has(i.itemId))));
+$("copy").addEventListener("click", async () => {
   await navigator.clipboard.writeText(visible.map((i) => i.itemId).join("\n"));
   count.textContent = `${visible.length} item ID disalin`;
 });
-load();
+
+count.textContent = "Memuat…";
+load().then(refreshJobs);
+setInterval(() => {
+  if (Object.values(jobs).some((j) => ["menunggu", "proses"].includes(j.status))) refreshJobs();
+}, 2000);

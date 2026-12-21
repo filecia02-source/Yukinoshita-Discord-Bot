@@ -1,6 +1,8 @@
 // Satu-satunya bagian yang bicara dengan bot di PC ini.
-const ROUTES = { status: "GET", items: "POST", label: "POST", suggestions: "POST", history: "GET" };
+const ROUTES = { status: "GET", items: "POST", label: "POST", suggestions: "POST", history: "GET", stop: "POST", dismiss: "POST" };
+const BOT_TAB_KEY = "botTab"; // { sessionId, tabId }
 let config;
+let opening = null;
 
 async function loadConfig() {
   if (!config) config = await (await fetch(chrome.runtime.getURL("config.local.json"))).json();
@@ -16,8 +18,142 @@ async function callBot(route, body) {
     signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) throw new Error(`Bot menjawab ${response.status}`);
-  return response.json();
+  const state = await response.json();
+  if (route === "status") ensureBotTab(state).catch(() => {});
+  return state;
 }
+
+const readBotTab = async () => (await chrome.storage.session.get(BOT_TAB_KEY))[BOT_TAB_KEY] || null;
+
+// Sesi dengan kategori dari Discord: buka sekali jendela baru khusus Yukinoshita.
+async function ensureBotTab(state) {
+  if (!state?.active || !state.targetUrl || !state.targetUrl.startsWith("https://kyou.id/search?")) return;
+  if (opening) return opening;
+  opening = (async () => {
+    const known = await readBotTab();
+    if (known?.sessionId === state.sessionId) return;
+    const win = await chrome.windows.create({ url: state.targetUrl, focused: true, state: "normal" });
+    const tabId = win.tabs?.[0]?.id;
+    if (tabId !== undefined) await chrome.storage.session.set({ [BOT_TAB_KEY]: { sessionId: state.sessionId, tabId } });
+  })().finally(() => {
+    opening = null;
+  });
+  return opening;
+}
+
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const worker = await readWorker();
+  if (worker?.tabId === tabId) {
+    await chrome.storage.session.remove(WORKER_KEY);
+    const jobs = await readJobs();
+    if (jobs[worker.itemId]?.status === "proses") finishJob(worker.itemId, false, "tab pekerja ditutup");
+  }
+  const known = await readBotTab();
+  if (known?.tabId !== tabId) return;
+  await chrome.storage.session.remove(BOT_TAB_KEY);
+  callBot("stop", { sessionId: known.sessionId, reason: "tab Yukinoshita ditutup" }).catch(() => {});
+});
+
+// Cadangan kalau belum ada halaman kyou.id yang terbuka: cek sesi baru tiap 30 detik.
+chrome.alarms.create("cek-sesi", { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === "cek-sesi") callBot("status").catch(() => {});
+});
+
+// ---- Tab pekerja: menandai saran yang kamu setujui dari riwayat, satu per satu ----
+// jobs: { [itemId]: { itemId, name, reasons, status: menunggu|proses|ok|gagal, message } }
+const JOBS_KEY = "jobs";
+const WORKER_KEY = "worker"; // { tabId, windowId, itemId }
+let lock = Promise.resolve();
+const locked = (work) => (lock = lock.then(work, work));
+const readJobs = async () => (await chrome.storage.session.get(JOBS_KEY))[JOBS_KEY] || {};
+const readWorker = async () => (await chrome.storage.session.get(WORKER_KEY))[WORKER_KEY] || null;
+// Kata kunci dari yang paling lengkap. Label sale seperti "[Susuharai SALE]" tidak ikut terindeks
+// pencarian kyou.id, jadi selalu dibuang. Kartu tetap dipilih berdasarkan ID, bukan nama.
+const searchQueries = (name) => {
+  const clean = (text) => text.replace(/\s+/g, " ").trim();
+  const noTags = clean(name.replace(/\[[^\]]*\]/g, " "));
+  const noSize = clean(noTags.replace(/\([^)]*\)/g, " "));
+  const firstPart = clean(noSize.split(" - ")[0]);
+  return [...new Set([noTags, noSize, firstPart].filter((q) => q.length >= 3))];
+};
+const searchUrl = (name) => {
+  const url = new URL("https://kyou.id/search");
+  url.search = new URLSearchParams({ q: name, page: "1,40", sort: "newest" }).toString();
+  return url.href;
+};
+
+const addJobs = (items) =>
+  locked(async () => {
+    const jobs = await readJobs();
+    for (const item of items) {
+      const itemId = Number(item?.itemId);
+      const mark = item?.mark === "checked" ? "checked" : "revision";
+      const reasons = mark === "revision" && Array.isArray(item?.reasons) ? item.reasons.map(String).filter(Boolean).slice(0, 10) : [];
+      if (!Number.isInteger(itemId) || itemId <= 0 || typeof item.name !== "string") continue;
+      if (mark === "revision" && !reasons.length) continue;
+      if (["menunggu", "proses", "ok"].includes(jobs[itemId]?.status)) continue;
+      jobs[itemId] = { itemId, name: item.name.slice(0, 300), mark, reasons, status: "menunggu", message: "", at: Date.now() };
+    }
+    await chrome.storage.session.set({ [JOBS_KEY]: jobs });
+  }).then(nextJob);
+
+// Buka item berikutnya di tab pekerja. Jendelanya dibuka di belakang, statusnya terlihat di riwayat.
+const nextJob = () =>
+  locked(async () => {
+    const jobs = await readJobs();
+    const worker = await readWorker();
+    if (Object.values(jobs).some((j) => j.status === "proses")) return;
+    const job = Object.values(jobs)
+      .filter((j) => j.status === "menunggu")
+      .sort((a, b) => a.at - b.at)[0];
+    if (!job) {
+      // Antrean habis: tutup jendela pekerja. Kalau item terakhir gagal, biarkan terbuka untuk dicek.
+      if (worker && jobs[worker.itemId]?.status === "ok") {
+        await chrome.storage.session.remove(WORKER_KEY);
+        await chrome.windows.remove(worker.windowId).catch(() => {});
+      }
+      return;
+    }
+    job.status = "proses";
+    job.attempt = 0;
+    await chrome.storage.session.set({ [JOBS_KEY]: jobs });
+    const url = searchUrl(searchQueries(job.name)[0] || job.name);
+    try {
+      if (worker) {
+        await chrome.tabs.update(worker.tabId, { url });
+        await chrome.storage.session.set({ [WORKER_KEY]: { ...worker, itemId: job.itemId } });
+        return;
+      }
+    } catch {} // tab pekerja sudah ditutup, buka yang baru
+    // Tidak diminimize: Chrome menghentikan sebagian proses halaman yang tidak terlihat.
+    const win = await chrome.windows.create({ url, focused: false, state: "normal" });
+    await chrome.storage.session.set({ [WORKER_KEY]: { tabId: win.tabs[0].id, windowId: win.id, itemId: job.itemId } });
+  });
+
+// Kartu tidak ada di hasil pencarian: coba kata kunci berikutnya sebelum menyerah.
+const retrySearch = (itemId) =>
+  locked(async () => {
+    const jobs = await readJobs();
+    const worker = await readWorker();
+    const job = jobs[itemId];
+    const queries = job ? searchQueries(job.name) : [];
+    if (!job || job.status !== "proses" || !worker || (job.attempt || 0) + 1 >= queries.length) return false;
+    job.attempt = (job.attempt || 0) + 1;
+    await chrome.storage.session.set({ [JOBS_KEY]: jobs });
+    await chrome.tabs.update(worker.tabId, { url: searchUrl(queries[job.attempt]) });
+    return true;
+  });
+
+const finishJob = (itemId, ok, message) =>
+  locked(async () => {
+    const jobs = await readJobs();
+    const job = jobs[itemId];
+    if (!job || job.status !== "proses") return;
+    job.status = ok ? "ok" : "gagal";
+    job.message = String(message || "").slice(0, 200);
+    await chrome.storage.session.set({ [JOBS_KEY]: jobs });
+  }).then(() => setTimeout(nextJob, 800));
 
 const openHistory = () => chrome.tabs.create({ url: chrome.runtime.getURL("riwayat.html") });
 chrome.action.onClicked.addListener(openHistory);
@@ -25,6 +161,44 @@ chrome.action.onClicked.addListener(openHistory);
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return;
   if (message?.route === "openHistory") return void openHistory();
+  if (message?.route === "whoami") {
+    // Tab Yukinoshita = tab yang dibuka extension untuk sesi ini. Tab pekerja = tab untuk menandai.
+    Promise.all([readBotTab(), readWorker(), readJobs()]).then(([known, worker, jobs]) => {
+      const tabId = sender.tab?.id;
+      const job = worker?.tabId === tabId ? jobs[worker.itemId] : null;
+      sendResponse({
+        ok: true,
+        state: {
+          botSession: known && known.tabId === tabId ? known.sessionId : "",
+          workerJob: job?.status === "proses" ? { itemId: job.itemId, status: job.mark || "revision", reasons: job.reasons } : null,
+        },
+      });
+    });
+    return true;
+  }
+  if (message?.route === "approve") {
+    // Hanya dari halaman riwayat extension, bukan dari halaman web.
+    if (sender.tab && !sender.url?.startsWith(chrome.runtime.getURL(""))) return;
+    addJobs(Array.isArray(message.items) ? message.items.slice(0, 200) : []).then(
+      () => sendResponse({ ok: true, state: {} }),
+      (error) => sendResponse({ ok: false, error: String(error.message || error) }),
+    );
+    return true;
+  }
+  if (message?.route === "jobs") {
+    readJobs().then((jobs) => sendResponse({ ok: true, state: { jobs } }));
+    return true;
+  }
+  if (message?.route === "workerDone") {
+    readWorker().then((worker) => {
+      if (worker?.tabId === sender.tab?.id && worker.itemId === message.itemId) {
+        const retry = message.notFound ? retrySearch(message.itemId) : Promise.resolve(false);
+        retry.then((retried) => retried || finishJob(message.itemId, message.ok === true, message.message));
+      }
+      sendResponse({ ok: true, state: {} });
+    });
+    return true;
+  }
   if (!Object.hasOwn(ROUTES, message?.route)) return;
   callBot(message.route, message.body).then(
     (state) => sendResponse({ ok: true, state }),

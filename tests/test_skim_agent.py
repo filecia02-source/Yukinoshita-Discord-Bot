@@ -155,7 +155,7 @@ class ParseTests(unittest.TestCase):
         self.assertIsNotNone(skim.parse_item(card()))
         self.assertIsNone(skim.parse_item(card(imageUrl="https://evil.test/a.jpg")))
         self.assertIsNone(skim.parse_item(card(imageUrl="http://127.0.0.1/a.jpg")))
-        self.assertIsNone(skim.parse_item(card(category="Nendoroid")))
+        self.assertIsNone(skim.parse_item(card(category="Poster")))
         self.assertIsNone(skim.parse_item(card(path="//evil.test")))
 
     def test_duplicate_ids_from_model_are_dropped(self) -> None:
@@ -200,6 +200,37 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.1)
         self.fail("sesi tidak berhenti")
 
+    async def test_category_session_target_pending_and_stop(self) -> None:
+        self.agent.start_session(limit=50, include_marked=False, mode="bayangan", category="Keychain")
+        async with self.http.get("http://127.0.0.1:47899/skim/status") as response:
+            state = await response.json()
+        self.assertEqual(state["targetCategory"], "Keychain")
+        self.assertEqual(
+            state["targetUrl"],
+            "https://kyou.id/search?category=Keychain&ordertype=ready&page=1%2C40&sort=newest&sold=false&showcast=false",
+        )
+        await self.post("items", {"items": [card(1, category="Keychain"), card(2, category="Keychain")]})
+        async with self.http.post("http://127.0.0.1:47899/skim/suggestions", json={"ids": [1, 2, 3]}) as response:
+            reply = await response.json()
+        self.assertEqual(reply["suggestions"], {})  # mode bayangan
+        self.assertEqual(sorted(reply["pending"]), [1, 2])
+        await self.post("stop", {"sessionId": "salah", "reason": "x"})
+        self.assertTrue(self.agent.active)
+        await self.post("stop", {"sessionId": self.agent.session_id, "reason": "tab Yukinoshita ditutup"})
+        self.assertFalse(self.agent.active)
+        self.assertEqual(self.agent.message, "tab Yukinoshita ditutup")
+
+    async def test_dismissed_suggestion_leaves_queue_and_counts_in_report(self) -> None:
+        item = skim.parse_item(card(7))
+        self.store.save_prediction(item, skim.Verdict("revision", (skim.BAD_MAIN,)), observation(item_id=7), "m")
+        self.assertFalse(self.store.history()[0]["dismissed"])
+        self.assertEqual(await self.post("dismiss", {"itemId": 7}), 200)
+        self.assertTrue(self.store.history()[0]["dismissed"])
+        self.assertIn("kamu tolak di riwayat: **1 item**", skim.build_report(self.store))
+        await self.post("dismiss", {"itemId": 7, "dismissed": False})
+        self.assertFalse(self.store.history()[0]["dismissed"])
+        self.assertEqual(await self.post("dismiss", {"itemId": "7"}), 400)
+
     async def test_full_shadow_session(self) -> None:
         self.assertEqual(await self.post("items", {"items": [card(99)]}), 200)
         self.assertEqual(self.agent.accepted, 0)  # sesi belum dimulai
@@ -213,6 +244,21 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         report = skim.build_report(self.store)
         self.assertIn("dibandingkan: **2 item**", report)
         self.assertIn("**1 dari 2** = 50.0%", report)
+
+    async def test_learning_mode_records_marks_of_any_category_without_judging(self) -> None:
+        self.agent.start_session(limit=3, include_marked=False, mode="belajar")
+        def sample(item_id, status, **extra):
+            extra = {"category": "Keychain", **extra}
+            return card(item_id, marked=bool(status), markStatus=status, markDetail=f"{status} | x", **extra)
+        await self.post("items", {"items": [sample(1, "checked"), sample(2, ""), sample(3, "checked", category="")]})
+        self.assertEqual(self.agent.accepted, 1)
+        await self.post("items", {"items": [sample(1, "revision")]})  # tanda diubah, bukan contoh baru
+        self.assertEqual(self.agent.accepted, 1)
+        self.assertIn("**Contoh Keychain:** 0 Checked, 1 Revision", self.agent.status_text())
+        await self.post("items", {"items": [sample(i, "checked") for i in range(4, 9)]})
+        self.assertFalse(self.agent.active)
+        self.assertEqual([tuple(r) for r in self.store.sample_counts()], [("Keychain", 2, 1)])
+        self.assertEqual(self.batches, [])
 
     async def test_quota_stops_without_saving_guesses(self) -> None:
         self.error = skim.QuotaExhausted("limit")
@@ -281,3 +327,147 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+FIXTURES = Path(__file__).parent / "fixtures" / "skim"
+
+
+def merch_seen(**changes) -> skim.MerchObservation:
+    values = dict(item_id=1, foto="fisik", latar="oranye_studio", kualitas="bagus",
+                  placeholder=False, nama="cocok", keyakinan=0.9, catatan="")
+    return skim.MerchObservation(**{**values, **changes})
+
+
+class MerchTests(unittest.TestCase):
+    def verdict(self, orange: str = "studio", count: int = 3, **changes) -> skim.Verdict:
+        item = skim.parse_item(card(imageCount=count, category="Keychain"))
+        return skim.decide(item, merch_seen(**changes), skim.ImageFacts(orange=orange))
+
+    def test_category_kinds(self) -> None:
+        self.assertEqual(skim.category_kind("Keychain"), "merch")
+        self.assertEqual(skim.category_kind("acrylic stand, Badge"), "merch")
+        self.assertEqual(skim.category_kind("Japanese Manga"), "merch")
+        self.assertEqual(skim.category_kind("Nendoroid"), "mini")
+        self.assertEqual(skim.category_kind("Prize Figure,Scale Figure"), "figure")
+        self.assertIsNone(skim.category_kind("Prize Figure,Keychain"))
+        self.assertIsNone(skim.category_kind("Poster"))
+
+    def test_studio_photo_is_checked(self) -> None:
+        self.assertEqual(self.verdict().status, "checked")
+
+    def test_only_one_image_still_revision(self) -> None:
+        self.assertEqual(self.verdict(count=1).reasons, (skim.ONLY_ONE,))
+
+    def test_official_image_needs_photo(self) -> None:
+        verdict = self.verdict(orange="bukan", foto="resmi", latar="lain")
+        self.assertEqual(verdict.reasons, (skim.NEEDS_PHOTO, skim.BAD_MAIN))
+        both = self.verdict(orange="bukan", count=1, foto="resmi", latar="lain")
+        self.assertEqual(both.reasons, (skim.ONLY_ONE, skim.NEEDS_PHOTO, skim.BAD_MAIN))
+
+    def test_bad_physical_photo_is_bad_main(self) -> None:
+        for latar, orange in (("oranye_kain", "bukan"), ("meja", "redup"), ("oranye_kain", "redup")):
+            verdict = self.verdict(orange=orange, latar=latar)
+            self.assertEqual(verdict.reasons, (skim.BAD_MAIN,), latar)
+        self.assertEqual(self.verdict(kualitas="jelek").reasons, (skim.BAD_MAIN,))
+
+    def test_conflicts_go_to_human(self) -> None:
+        self.assertEqual(self.verdict(orange="redup").status, "ragu")
+        self.assertEqual(self.verdict(latar="meja").status, "ragu")
+        self.assertEqual(self.verdict(foto="resmi").status, "ragu")
+        self.assertEqual(self.verdict(orange="").status, "ragu")
+        self.assertEqual(self.verdict(keyakinan=0.3, latar="meja", orange="redup").status, "ragu")
+
+    def test_figure_observation_for_merch_is_unsure(self) -> None:
+        item = skim.parse_item(card(category="Badge"))
+        self.assertEqual(skim.decide(item, observation()).status, "ragu")
+
+    def test_orange_measurement_on_owner_examples(self) -> None:
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            self.skipTest("Pillow tidak terpasang")
+        for path in sorted(FIXTURES.glob("*.jpg")):
+            expected = "studio" if "_bagus" in path.stem and not path.stem.startswith("mini") else None
+            found = skim.measure_orange(path.read_bytes())
+            if expected:
+                self.assertEqual(found, expected, path.stem)
+            else:
+                self.assertNotEqual(found, "studio", path.stem)
+
+
+def mini_seen(**changes) -> skim.MiniObservation:
+    values = dict(item_id=1, kolase="kiri_besar", besar="seluruh_badan", kecil_1="seluruh_badan",
+                  kecil_2="seluruh_badan", pose_kembar=False, siluet=False, tempelan=False,
+                  placeholder=False, hitam_putih=False, nama="cocok", keyakinan=0.9, catatan="")
+    return skim.MiniObservation(**{**values, **changes})
+
+
+class MiniFigureTests(unittest.TestCase):
+    def verdict(self, count: int = 3, **changes) -> skim.Verdict:
+        item = skim.parse_item(card(imageCount=count, category="Nendoroid"))
+        return skim.decide(item, mini_seen(**changes))
+
+    def test_full_body_collage_is_checked_even_all_front(self) -> None:
+        self.assertEqual(self.verdict().status, "checked")
+
+    def test_zoomed_panel_is_bad_main(self) -> None:
+        self.assertEqual(self.verdict(besar="setengah_badan").reasons, (skim.BAD_MAIN,))
+        self.assertEqual(self.verdict(kecil_1="wajah").reasons, (skim.BAD_MAIN,))
+
+    def test_single_photo_or_twin_pose_is_bad_main(self) -> None:
+        self.assertEqual(self.verdict(kolase="tidak").reasons, (skim.BAD_MAIN,))
+        self.assertEqual(self.verdict(pose_kembar=True).reasons, (skim.BAD_MAIN,))
+
+    def test_unclear_panel_goes_to_human(self) -> None:
+        self.assertEqual(self.verdict(kecil_2="ragu").status, "ragu")
+
+    def test_figure_observation_is_not_used_for_mini(self) -> None:
+        item = skim.parse_item(card(category="Mini Figure"))
+        self.assertEqual(skim.decide(item, observation()).status, "ragu")
+
+    def test_old_mini_prediction_is_judged_again(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            store = skim.SkimStore(Path(folder) / "s.db")
+            item = skim.parse_item(card(category="Nendoroid"))
+            store.save_prediction(item, skim.Verdict("ragu"), observation(), "m")
+            self.assertFalse(store.has_prediction(item))
+            store.save_prediction(item, skim.Verdict("checked"), mini_seen(), "m")
+            self.assertTrue(store.has_prediction(item))
+
+
+class MerchIntakeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preorder_merch_skipped_and_batches_not_mixed(self) -> None:
+        batches: list[list[int]] = []
+
+        async def judge(items):
+            batches.append([i.item_id for i in items])
+            return {}, "-"
+
+        with tempfile.TemporaryDirectory() as folder:
+            agent = skim.SkimAgent(skim.SkimStore(Path(folder) / "s.db"), judge, "t" * 32)
+            agent.start_session(10, False)
+            raws = [card(1, category="Keychain", preorder=True), card(2, category="Keychain"),
+                    card(3), card(4, category="Badge"), card(5, category="Nendoroid")]
+            for raw in raws:
+                item = skim.parse_item(raw)
+                if item.preorder and item.kind == "merch":
+                    continue
+                agent._queue.append(item)
+            first = agent._take(10)
+            second = agent._take(10)
+            third = agent._take(10)
+        self.assertEqual([i.item_id for i in first], [2, 4])
+        self.assertEqual([i.item_id for i in second], [3])
+        self.assertEqual([i.item_id for i in third], [5])
+        self.assertTrue(skim.parse_item(raws[0]).preorder)
+
+
+class SearchUrlTests(unittest.TestCase):
+    def test_urls_and_default_stock(self) -> None:
+        self.assertEqual(skim.default_stock("Badge"), "ready")
+        self.assertEqual(skim.default_stock("Prize Figure"), "semua")
+        self.assertEqual(skim.default_stock("Nendoroid"), "semua")
+        self.assertIn("category=Prize+Figure&page=", skim.search_url("Prize Figure", "semua"))
+        self.assertIn("ordertype=PO", skim.search_url("Scale Figure", "po"))
+        for name in skim.CATEGORY_NAMES:
+            self.assertIsNotNone(skim.category_kind(name), name)

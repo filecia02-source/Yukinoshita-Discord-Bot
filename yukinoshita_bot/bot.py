@@ -28,6 +28,7 @@ from google.genai import types
 from .bot_telemetry import BotTelemetry
 from .chat_log import ChatLogMessage, ChatLogStore, import_discord_history, import_saved_histories
 from . import pc_agent, skim_agent
+from .claude_client import CLAUDE_MODEL, ClaudeClient, is_claude_model
 
 # ==============================================================================
 # KONFIGURASI DASAR & ENVIRONMENT (MULTI API KEY ROTATION)
@@ -62,6 +63,15 @@ AI_CLIENTS: list[genai.Client] = [
     for key in GEMINI_API_KEYS
 ]
 ai_client: Optional[genai.Client] = AI_CLIENTS[0] if AI_CLIENTS else None
+
+# Diambil lalu dihapus dari environment supaya tidak diwarisi proses lain (mis. agy).
+_CLAUDE_TOKEN = os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", "").strip()
+_claude = ClaudeClient(_CLAUDE_TOKEN, DATA_DIR)
+CLAUDE_CLIENT: Optional[ClaudeClient] = _claude if _claude.available else None
+# Nomor "key" milik Claude, sesudah semua key Gemini, untuk pencatatan cooldown.
+CLAUDE_KEY_INDEX = len(AI_CLIENTS)
+NO_AI_MESSAGE = "`CLAUDE_CODE_OAUTH_TOKEN` atau `GEMINI_API_KEY` belum diatur di file `.env`."
+OWNER_ONLY_MESSAGE = "Maaf, untuk sekarang Yukinoshita khusus untuk Miria."
 
 WIB = timezone(timedelta(hours=7))
 
@@ -845,18 +855,61 @@ def _resolve_report_name(user_id: int, fallback_name: str) -> str:
     return fallback_name
 
 
+# Nama tugas D2D -> status tanda di kyou.id. Namanya memang begitu: Screening = Revision.
+SKIM_D2D_TASKS = {"screening": "revision", "skim image": "checked"}
+
+
+def skim_mark_counts(user_id: int) -> Optional[dict[str, int]]:
+    """Jumlah tanda skim pemilik sejak laporan D2D terakhir. None untuk user lain."""
+    if user_id != get_configured_owner_id() or not SKIM_DB_FILE.exists():
+        return None
+    try:
+        store = skim_agent.SkimStore(SKIM_DB_FILE)
+        return store.count_marks(*store.d2d_window())
+    except Exception as error:
+        print(f"[WARNING] Gagal menghitung tanda skim untuk D2D: {error}")
+        return None
+
+
+def d2d_done_lines(user_id: int, record: dict) -> list[str]:
+    """Baris D2D dari plan. Screening dan Skim Image diisi otomatis dari tanda skim,
+    kecuali kamu sudah menulis jumlahnya sendiri."""
+    counts = skim_mark_counts(user_id)
+    tasks = record.get("tasks", [])
+    if counts and record.get("mode") != "full_revisi":
+        names = {t["name"].lower() for t in tasks}
+        # Hari tanpa plan: tetap laporkan hasil skim.
+        missing = [{"name": n, "done": False, "detail": "", "skipped": False}
+                   for n in ("Screening", "Skim Image") if n.lower() not in names]
+        tasks = missing + tasks
+    lines = []
+    for t in tasks:
+        key = t["name"].lower()
+        if key == "arrival (bila ada)" or t.get("skipped"):
+            continue
+        status = SKIM_D2D_TASKS.get(key) if counts and record.get("mode") != "full_revisi" else None
+        if status and not (t.get("done") and t.get("detail")):
+            if counts[status]:
+                lines.append(f"{t['name']} ({counts[status]} item)")
+            continue
+        if t.get("done"):
+            lines.append(_format_d2d_line(t))
+    return lines
+
+
+def mark_d2d_reported(user_id: int) -> None:
+    """Tanda berikutnya masuk laporan selanjutnya."""
+    if user_id == get_configured_owner_id() and SKIM_DB_FILE.exists():
+        skim_agent.SkimStore(SKIM_DB_FILE).set_meta(skim_agent.D2D_LAST_REPORT_KEY, now_wib().isoformat(timespec="seconds"))
+
+
 def build_d2d_report_text(
     user_id: int,
     fallback_name: str,
     extra_items: Optional[list[str]] = None,
 ) -> str:
     record = get_user_plan_record(user_id, today_str())
-    tasks = record.get("tasks", [])
-    done_lines = [
-        _format_d2d_line(t)
-        for t in tasks
-        if t.get("done") and not t.get("skipped") and t["name"].lower() != "arrival (bila ada)"
-    ]
+    done_lines = d2d_done_lines(user_id, record)
 
     if extra_items:
         done_lines.extend(extra_items)
@@ -1514,6 +1567,21 @@ def record_social_reminder_sent(
 # ==============================================================================
 # DISCOVERY MODEL & PRIORITAS
 # ==============================================================================
+def preferred_model() -> str:
+    env_pref = os.getenv("YUKINOSHITA_PRIMARY_MODEL", "").strip()
+    if env_pref and env_pref.lower() != "auto":
+        return env_pref
+    try:
+        if CONFIG_FILE.exists():
+            cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            cfg_pref = str(cfg.get("preferred_model") or "").strip()
+            if cfg_pref and cfg_pref.lower() != "auto":
+                return cfg_pref
+    except Exception:
+        pass
+    return ""
+
+
 def discover_available_models() -> list[str]:
     discovered: list[str] = []
     for idx, client in enumerate(AI_CLIENTS):
@@ -1552,21 +1620,10 @@ def discover_available_models() -> list[str]:
             "gemma-4-26b-a4b-it",
         ]
 
-    def _preferred_model() -> str:
-        env_pref = os.getenv("YUKINOSHITA_PRIMARY_MODEL", "").strip()
-        if env_pref and env_pref.lower() != "auto":
-            return env_pref
-        try:
-            if CONFIG_FILE.exists():
-                cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-                cfg_pref = str(cfg.get("preferred_model") or "").strip()
-                if cfg_pref and cfg_pref.lower() != "auto":
-                    return cfg_pref
-        except Exception:
-            pass
-        return ""
+    preferred = preferred_model()
+    if is_claude_model(preferred):
+        preferred = ""  # Claude punya jalur sendiri, bukan bagian daftar Gemini.
 
-    preferred = _preferred_model()
     if preferred and preferred not in discovered:
         discovered.insert(0, preferred)
 
@@ -1584,11 +1641,23 @@ def discover_available_models() -> list[str]:
 
 
 FALLBACK_MODELS: list[str] = discover_available_models()
+
+
+def claude_is_primary() -> bool:
+    """Claude dipakai kecuali pemilik bot memilih model Gemini di aplikasi desktop Rea."""
+    chosen = preferred_model()
+    return CLAUDE_CLIENT is not None and (not chosen or is_claude_model(chosen))
+
+
+def key_label(key_idx: int) -> str:
+    return "Claude" if key_idx == CLAUDE_KEY_INDEX else f"Key #{key_idx + 1}"
+
+
 BOT_TELEMETRY = BotTelemetry(
     bot="yukinoshita",
-    provider="Gemini",
-    model=FALLBACK_MODELS[0] if FALLBACK_MODELS else "unknown",
-    api_key_count=len(AI_CLIENTS),
+    provider="Claude" if claude_is_primary() else "Gemini",
+    model=CLAUDE_MODEL if claude_is_primary() else (FALLBACK_MODELS[0] if FALLBACK_MODELS else "unknown"),
+    api_key_count=len(AI_CLIENTS) + (CLAUDE_CLIENT is not None),
 )
 
 
@@ -1617,6 +1686,7 @@ def _record_generation(
     client = globals().get("bot")
     if client is None or client.is_ready() is not True:
         return
+    BOT_TELEMETRY.provider = "Claude" if is_claude_model(model) else "Gemini"
     BOT_TELEMETRY.record_request(
         success=success,
         model=model,
@@ -2406,7 +2476,23 @@ def _model_priority_rank(model_name: str) -> int:
 
 def _iter_candidate_targets(
     gemini_only: Optional[bool] = None,
-) -> list[tuple[int, genai.Client, str]]:
+    allow_claude: bool = True,
+) -> list[tuple[int, object, str]]:
+    """Claude dulu (hanya untuk permintaan pemilik bot), lalu Gemini sebagai cadangan."""
+    targets = _iter_gemini_targets(gemini_only)
+    if (
+        allow_claude
+        and gemini_only is not False
+        and claude_is_primary()
+        and _get_pair_cooldown_remaining(CLAUDE_KEY_INDEX, CLAUDE_MODEL) <= 0
+    ):
+        return [(CLAUDE_KEY_INDEX, CLAUDE_CLIENT, CLAUDE_MODEL), *targets]
+    return targets
+
+
+def _iter_gemini_targets(
+    gemini_only: Optional[bool] = None,
+) -> list[tuple[int, object, str]]:
     if not AI_CLIENTS:
         return []
 
@@ -2619,9 +2705,11 @@ def render_dm_review_message(pending: PendingDMReply) -> str:
     )
 
 
-async def generate_one_shot(prompt: str, enable_google_search: bool = False) -> str:
-    if not AI_CLIENTS:
-        raise RuntimeError("`GEMINI_API_KEY` belum diatur di file `.env`.")
+async def generate_one_shot(
+    prompt: str, enable_google_search: bool = False, system_instruction: str = ""
+) -> str:
+    if not AI_CLIENTS and CLAUDE_CLIENT is None:
+        raise RuntimeError(NO_AI_MESSAGE)
 
     base_contents = [types.Content(role="user", parts=[types.Part.from_text(text=prompt)])]
     attempt_notes: list[str] = []
@@ -2634,6 +2722,8 @@ async def generate_one_shot(prompt: str, enable_google_search: bool = False) -> 
             base_contents,
             enable_google_search=enable_google_search,
         )
+        if system_instruction and not model_name.lower().startswith("gemma-"):
+            req_config.system_instruction = system_instruction
         for attempt in range(2):
             try:
                 response = await asyncio.wait_for(
@@ -2642,7 +2732,7 @@ async def generate_one_shot(prompt: str, enable_google_search: bool = False) -> 
                         contents=req_contents,
                         config=req_config,
                     ),
-                    timeout=30.0,
+                    timeout=120.0 if is_claude_model(model_name) else 30.0,
                 )
                 _record_generation(
                     success=True,
@@ -2663,7 +2753,7 @@ async def generate_one_shot(prompt: str, enable_google_search: bool = False) -> 
                     await asyncio.sleep(1.5)
                     continue
                 _record_failure_cooldown(key_idx, model_name, e)
-                attempt_notes.append(f"`{model_name}` (Key #{key_idx + 1}): {summarize_short_error(e)}")
+                attempt_notes.append(f"`{model_name}` ({key_label(key_idx)}): {summarize_short_error(e)}")
                 break
 
     raise RuntimeError(
@@ -2682,15 +2772,16 @@ async def generate_dm_reply(
     enable_google_search: bool = False,
     research_topic: str = "",
 ) -> str:
-    if not AI_CLIENTS:
-        raise RuntimeError("`GEMINI_API_KEY` belum diatur di file `.env`.")
+    if not AI_CLIENTS and CLAUDE_CLIENT is None:
+        raise RuntimeError(NO_AI_MESSAGE)
 
     enable_memory_tag = wants_memory_save(raw_prompt_text)
     enable_plan_tag = wants_plan_update(user_id, raw_prompt_text)
     effective_research_context = research_context
     fallback_search_checked = False
     attempt_notes: list[str] = []
-    targets = _iter_candidate_targets()
+    # Lawan bicaranya bukan pemilik bot, jadi tidak lewat langganan Claude.
+    targets = _iter_candidate_targets(allow_claude=False)
 
     for key_idx, client, model_name in targets:
         is_gemma = model_name.lower().startswith("gemma-")
@@ -2756,7 +2847,7 @@ async def generate_dm_reply(
                     continue
                 _record_failure_cooldown(key_idx, model_name, error)
                 attempt_notes.append(
-                    f"`{model_name}` (Key #{key_idx + 1}): "
+                    f"`{model_name}` ({key_label(key_idx)}): "
                     f"{summarize_short_error(error)}"
                 )
                 break
@@ -2962,8 +3053,8 @@ async def generate_and_stream(
     channel_context: str = "",
     send_files: Optional[Callable[[list[discord.File]], asyncio.Future]] = None,
 ) -> str:
-    if not AI_CLIENTS:
-        raise RuntimeError("`GEMINI_API_KEY` belum diatur di file `.env`.")
+    if not AI_CLIENTS and CLAUDE_CLIENT is None:
+        raise RuntimeError(NO_AI_MESSAGE)
 
     enable_memory_tag = wants_memory_save(raw_prompt_text)
     enable_plan_tag = wants_plan_update(user_id, raw_prompt_text)
@@ -2985,7 +3076,9 @@ async def generate_and_stream(
     fallback_search_checked = False
     effective_research_ctx = research_context
 
-    targets = _iter_candidate_targets()
+    targets = _iter_candidate_targets(
+        allow_claude=user_id is not None and user_id == get_configured_owner_id()
+    )
 
     for key_idx, client, model_name in targets:
         is_gemma = model_name.lower().startswith("gemma-")
@@ -3092,7 +3185,7 @@ async def generate_and_stream(
                 if sent_msg is None:
                     _record_failure_cooldown(key_idx, model_name, api_err)
                     attempt_notes.append(
-                        f"`{model_name}` (Key #{key_idx + 1}): {summarize_short_error(api_err)}"
+                        f"`{model_name}` ({key_label(key_idx)}): {summarize_short_error(api_err)}"
                     )
                     full_text = ""
                     grounding_sources.clear()
@@ -3216,12 +3309,24 @@ async def fetch_recent_channel_context(
     return "\n".join(lines)
 
 
+class OwnerOnlyTree(app_commands.CommandTree):
+    """Semua slash command khusus pemilik bot."""
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        owner_id = get_configured_owner_id()
+        if owner_id is not None and interaction.user.id == owner_id:
+            return True
+        if interaction.type is discord.InteractionType.application_command:
+            await interaction.response.send_message(OWNER_ONLY_MESSAGE, ephemeral=True)
+        return False
+
+
 class YukinoshitaBot(discord.Client):
     def __init__(self):
         intents = discord.Intents.default()
         intents.message_content = True
         super().__init__(intents=intents)
-        self.tree = app_commands.CommandTree(self)
+        self.tree = OwnerOnlyTree(self)
         self.owner_id: Optional[int] = None
         self.chat_histories = self._load_chat_histories()
         self._d2d_task_started = False
@@ -3235,7 +3340,8 @@ class YukinoshitaBot(discord.Client):
         self.history_import_requested = False
         self.history_import_error = False
         self.skim: Optional[skim_agent.SkimAgent] = None
-        self.skim_error = "bot tidak jalan di PC Windows atau `GEMINI_API_KEY` kosong"
+        self.skim_judge: Optional[skim_agent.ImageJudge] = None
+        self.skim_error = "bot tidak jalan di PC Windows atau token AI kosong"
 
     def _load_chat_histories(self) -> dict[tuple[int, int], list[dict[str, str]]]:
         data = load_json(CHAT_HISTORY_FILE, {})
@@ -3276,13 +3382,34 @@ class YukinoshitaBot(discord.Client):
 
     async def _start_skim(self) -> None:
         """Skim butuh Chrome di PC Windows."""
-        if os.name != "nt" or not AI_CLIENTS or self.history_import_requested:
+        if os.name != "nt" or self.history_import_requested:
             return
         try:
             store = skim_agent.SkimStore(SKIM_DB_FILE)
-            judge = skim_agent.GeminiJudge(
-                AI_CLIENTS,
-                skim_agent.skim_models(),
+            engines = {
+                # Yang pertama jadi bawaan: Gemini lebih cepat dan akurat pada uji 114 item.
+                "gemini": [
+                    (index, client, model)
+                    for model in skim_agent.skim_models()
+                    for index, client in enumerate(AI_CLIENTS)
+                ],
+                # Tingkat berpikir "medium", dipilih dari uji skim.
+                "haiku": (
+                    [
+                        (
+                            CLAUDE_KEY_INDEX,
+                            ClaudeClient(_CLAUDE_TOKEN, DATA_DIR, "medium", skim_agent.HAIKU_PARALLEL),
+                            CLAUDE_MODEL,
+                        )
+                    ]
+                    if CLAUDE_CLIENT
+                    else []
+                ),
+            }
+            if not any(engines.values()):
+                return
+            self.skim_judge = judge = skim_agent.ImageJudge(
+                engines,
                 store,
                 SKIM_RULES_FILE,
                 _get_pair_cooldown_remaining,
@@ -3557,6 +3684,17 @@ class YukinoshitaBot(discord.Client):
                 if current.hour == 19 and 0 <= current.minute <= 10:
                     date_key = today_str()
                     all_plans = load_json(PLANS_FILE, {})
+                    owner_id = get_configured_owner_id()
+                    if isinstance(all_plans, dict) and owner_id is not None:
+                        # Belum ada plan hari ini tapi ada tanda skim: laporan tetap dikirim.
+                        owner_plan = (all_plans.get(str(owner_id)) or {}).get(date_key)
+                        counts = skim_mark_counts(owner_id)
+                        if not isinstance(owner_plan, dict) and counts and any(counts.values()):
+                            save_user_plan_record(owner_id, {"mode": "full_skim", "tasks": [], "reported": False}, date_key)
+                            all_plans = load_json(PLANS_FILE, {})
+                        elif isinstance(owner_plan, dict) and owner_plan.get("mode") == "full_revisi":
+                            # Hari Full Revisi: tanda skim hari ini tidak dilaporkan dan tidak dibawa ke besok.
+                            mark_d2d_reported(owner_id)
                     if isinstance(all_plans, dict):
                         for uid_str, user_plans in all_plans.items():
                             if not isinstance(user_plans, dict):
@@ -3584,6 +3722,7 @@ class YukinoshitaBot(discord.Client):
                                     continue
 
                             await channel.send(report_msg)
+                            mark_d2d_reported(uid_int)
                             normalized_rec = get_user_plan_record(uid_int, date_key)
                             normalized_rec["reported"] = True
                             save_user_plan_record(uid_int, normalized_rec, date_key)
@@ -4122,6 +4261,17 @@ class YukinoshitaBot(discord.Client):
                 is_reply_to_bot = True
 
         if not (is_dm or is_mentioned or is_reply_to_bot or is_music_topic_thread):
+            return
+
+        # Khusus pemilik bot. Bot rekan (Rea) dan DM yang dibuka lewat /dm_mulai tetap
+        # dilayani, tetapi memakai Gemini.
+        if not (is_dm or is_peer_bot) and (owner_id is None or message.author.id != owner_id):
+            if is_mentioned or is_reply_to_bot:
+                await message.reply(
+                    OWNER_ONLY_MESSAGE,
+                    mention_author=False,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
             return
 
         if is_peer_bot:
@@ -5364,11 +5514,7 @@ async def slash_laporan(
 
     if nama and nama.strip():
         record = get_user_plan_record(user_id, today_str())
-        done_lines = [
-            _format_d2d_line(t)
-            for t in record["tasks"]
-            if t.get("done") and not t.get("skipped") and t["name"].lower() != "arrival (bila ada)"
-        ]
+        done_lines = d2d_done_lines(user_id, record)
         done_lines.extend(extra_list)
         if not done_lines:
             await interaction.response.send_message(
@@ -5666,6 +5812,10 @@ async def slash_konteks(
 async def slash_model(interaction: discord.Interaction):
     now = time.monotonic()
     lines: list[str] = []
+    if claude_is_primary():
+        rest = int(_get_pair_cooldown_remaining(CLAUDE_KEY_INDEX, CLAUDE_MODEL, now))
+        lines.append(f"**Utama:** `{CLAUDE_MODEL}`" + (f" — cooldown: {rest}s" if rest else ""))
+        lines.append("**Cadangan:**")
     for i, m in enumerate(FALLBACK_MODELS, start=1):
         cooling_keys = [
             f"Key #{k + 1} ({int(_get_pair_cooldown_remaining(k, m, now))}s)"
@@ -5676,7 +5826,7 @@ async def slash_model(interaction: discord.Interaction):
         lines.append(f"**{i}.** `{m}`{status_note}")
     formatted = "\n".join(lines)
     await interaction.response.send_message(
-        f"**Urutan Prioritas Model Aktif (Endpoint `v1beta` | {len(AI_CLIENTS)} API Key):**\n{formatted}",
+        f"**Urutan Model Aktif ({len(AI_CLIENTS)} API key Gemini):**\n{formatted}",
         ephemeral=True,
     )
 
@@ -5725,10 +5875,10 @@ async def slash_status(interaction: discord.Interaction):
     d2d_ch = get_user_d2d_channel(user_id)
     d2d_display = f"<#{d2d_ch}>" if d2d_ch else "Belum diatur (`/plan aksi:Set Channel D2D`)"
     candidates = _iter_candidate_targets()
-    primary_model = f"{candidates[0][2]} (Key #{candidates[0][0] + 1})" if candidates else "-"
+    primary_model = f"{candidates[0][2]} ({key_label(candidates[0][0])})" if candidates else "-"
 
     last_key_label = (
-        f"Key #{BOT_TELEMETRY.active_key_index}"
+        key_label(BOT_TELEMETRY.active_key_index - 1)
         if BOT_TELEMETRY.active_key_index
         else "-"
     )
@@ -5741,7 +5891,7 @@ async def slash_status(interaction: discord.Interaction):
     await interaction.response.send_message(
         f"**📊 Status Yukinoshita Bot**\n"
         f"• **Latensi:** `{latency_ms} ms` | **Uptime:** `{uptime_str}`\n"
-        f"• **Model Utama Aktif:** `{primary_model}` | **Total API Key:** `{len(AI_CLIENTS)}` (terakhir: `{last_key_label}`)\n"
+        f"• **Model Utama Aktif:** `{primary_model}` | **API Key Gemini:** `{len(AI_CLIENTS)}` (terakhir: `{last_key_label}`)\n"
         f"• **Penggunaan Sesi Ini:** `{BOT_TELEMETRY.requests_total}` request | Gagal: `{BOT_TELEMETRY.requests_failed}` | Limit 429: `{BOT_TELEMETRY.rate_limited}`\n"
         f"• **Token Sesi Ini:** {token_line}\n"
         f"• **Memori Permanenmu:** `{mem_count}` catatan\n"
@@ -5779,7 +5929,7 @@ async def slash_bantuan(interaction: discord.Interaction):
         "• `/tanya`, `/riset`, `/riset_dalam`, `/ringkas` — Obrolan, riset web cepat, riset mendalam via agent `agy` (owner), baca URL, dan ringkas dokumen/gambar.\n"
         "• `/ingat`, `/pelajari`, `/memori` — Kelola memori permanen khusus akunmu.\n"
         "• `/pc`, `/build` — Akses PC lokal & delegasi build proyek via `agy` (khusus owner di server; di DM owner cukup chat natural).\n"
-        "• `/skim` — Saran Checked / Revision untuk figure di kyou.id (khusus owner, hanya di PC).\n"
+        "• `/skim` — Saran Checked / Revision untuk figure dan merch di kyou.id (khusus owner, hanya di PC).\n"
         "• `/model`, `/status`, `/reset`, `/matikan` — Cek model, status, reset riwayat chat, atau matikan bot."
     )
     await interaction.response.send_message(help_text, ephemeral=True)
@@ -6492,11 +6642,14 @@ async def slash_build(
     )
 
 
-@bot.tree.command(name="skim", description="Bantu skim figure kyou.id: beri saran Checked / Revision (khusus owner)")
+@bot.tree.command(name="skim", description="Bantu skim kyou.id: beri saran Checked / Revision (khusus owner)")
 @app_commands.describe(
     aksi="Mulai, stop, status, laporan akurasi, atau riwayat item",
+    kategori="Yukinoshita membuka filter ini sendiri di jendela Chrome baru",
+    stok="Kosong: merch Ready Stock, figure semua stok",
     batas="Jumlah item maksimal per sesi (default 100)",
-    mode="Saran: tebakan terlihat di kartu. Bayangan: tebakan disembunyikan untuk uji akurasi",
+    mode="Saran: tebakan terlihat. Bayangan: tebakan disembunyikan. Belajar: catat tandamu saja",
+    mesin="AI yang menilai gambar (default Gemini)",
     termasuk_lama="Nilai juga item yang sudah punya tanda di kyou.id",
 )
 @app_commands.choices(
@@ -6510,13 +6663,27 @@ async def slash_build(
     mode=[
         app_commands.Choice(name="Saran", value="saran"),
         app_commands.Choice(name="Bayangan", value="bayangan"),
+        app_commands.Choice(name="Belajar kategori baru", value="belajar"),
+    ],
+    mesin=[
+        app_commands.Choice(name="Gemini", value="gemini"),
+        app_commands.Choice(name="Claude Haiku", value="haiku"),
+    ],
+    kategori=[app_commands.Choice(name=name, value=name) for name in skim_agent.CATEGORY_NAMES],
+    stok=[
+        app_commands.Choice(name="Ready Stock", value="ready"),
+        app_commands.Choice(name="Pre Order", value="po"),
+        app_commands.Choice(name="Semua", value="semua"),
     ],
 )
 async def slash_skim(
     interaction: discord.Interaction,
     aksi: app_commands.Choice[str],
+    kategori: Optional[app_commands.Choice[str]] = None,
+    stok: Optional[app_commands.Choice[str]] = None,
     batas: app_commands.Range[int, 10, 500] = 100,
     mode: Optional[app_commands.Choice[str]] = None,
+    mesin: Optional[app_commands.Choice[str]] = None,
     termasuk_lama: bool = False,
 ):
     owner_id = get_configured_owner_id()
@@ -6531,9 +6698,36 @@ async def slash_skim(
         return
     if aksi.value == "mulai":
         chosen = mode.value if mode else "saran"
-        agent.start_session(batas, termasuk_lama, chosen)
+        judge = bot.skim_judge
+        engine = mesin.value if mesin else next(iter(judge.engines))
+        if engine not in judge.engines:
+            await interaction.response.send_message(
+                f"{skim_agent.ENGINE_LABELS[engine]} belum diatur di `.env`.", ephemeral=True
+            )
+            return
+        category = kategori.value if kategori else ""
+        stock = (stok.value if stok else "") or (skim_agent.default_stock(category) if category else "")
+        if category and stock == "po" and skim_agent.category_kind(category) == "merch":
+            await interaction.response.send_message(
+                f"{category} hanya di-skim saat Ready Stock, karena barang PO belum bisa difoto fisik.",
+                ephemeral=True,
+            )
+            return
+        agent.stop_session()
+        judge.engine = engine
+        agent.start_session(batas, termasuk_lama, chosen, category, stock)
+        stock_label = {"ready": "Ready Stock", "po": "Pre Order", "semua": "semua stok"}.get(stock, "")
         text = (
-            f"Mode {chosen} aktif, maksimal {batas} item. Buka filter Scale Figure atau Prize Figure di kyou.id. "
+            f"Mode {chosen} dengan {skim_agent.ENGINE_LABELS[engine]}, maksimal {batas} item. "
+            f"Membuka **{category}, {stock_label}** di jendela Chrome baru, jangan di-minimize. "
+            "Tab Yukinoshita pindah halaman sendiri, tabmu tidak diganggu. "
+            "Kalau selesai, notifnya muncul di kiri bawah halaman kyou.id."
+        ) if category else (
+            f"Mode belajar aktif, maksimal {batas} contoh. Buka filter kategori baru di kyou.id (misalnya "
+            "Keychain), pilih halaman yang sudah ditandai. Aku hanya mencatat gambar dan tandanya, "
+            "tanpa menilai atau menandai."
+        ) if chosen == "belajar" else (
+            f"Mode {chosen} aktif dengan {skim_agent.ENGINE_LABELS[engine]}, maksimal {batas} item. Buka filter kategorinya sendiri di kyou.id, atau lain kali pakai opsi `kategori:`. "
             + (
                 "Saranku muncul di kartu, dan baru ditandai setelah kamu menekan tombol setuju."
                 if chosen == "saran"

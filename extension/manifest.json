@@ -1,23 +1,41 @@
 {
   "manifest_version": 3,
   "name": "Yukinoshita Skim",
-  "version": "0.3.0",
+  "version": "0.9.0",
   "description": "Saran skim kyou.id dari Yukinoshita. Hanya menandai setelah kamu menyetujui.",
   "minimum_chrome_version": "111",
-  "host_permissions": ["http://127.0.0.1:48631/*"],
-  "action": { "default_title": "Riwayat skim Yukinoshita" },
-  "background": { "service_worker": "background.js" },
+  "host_permissions": [
+    "http://127.0.0.1:48631/*"
+  ],
+  "action": {
+    "default_title": "Riwayat skim Yukinoshita"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
-      "matches": ["https://kyou.id/*"],
-      "js": ["page_hook.js"],
+      "matches": [
+        "https://kyou.id/*"
+      ],
+      "js": [
+        "page_hook.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
-      "matches": ["https://kyou.id/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://kyou.id/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
+  ],
+  "permissions": [
+    "alarms",
+    "storage"
   ]
 }

@@ -1,6 +1,6 @@
 """Skim kyou.id: mode bayangan dan mode saran.
 
-Extension Chrome mengirim kartu produk ke server lokal ini. Gemini mengamati gambar
+Extension Chrome mengirim kartu produk ke server lokal ini. Haiku atau Gemini mengamati gambar
 utamanya, kode di sini memutuskan Checked / Revision / ragu, lalu tebakan itu
 dibandingkan dengan tanda dari pemilik akun. Bot tidak pernah menandai sendiri: di mode
 saran, extension baru menandai setelah pemilik akun menekan tombol setuju.
@@ -9,6 +9,7 @@ saran, extension baru menandai setelah pemilik akun menekan tombol setuju.
 from __future__ import annotations
 
 import asyncio
+import colorsys
 import csv
 import hmac
 import io
@@ -23,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Awaitable, Callable, Literal, Optional
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 import aiohttp
 from aiohttp import web
@@ -37,6 +38,11 @@ BATCH_SIZE = 10
 # Hanya model yang lulus uji. gemini-3.1-flash-lite-preview dicoret: sering meloloskan
 # panel kecil yang terpotong.
 DEFAULT_MODELS = "gemini-3.5-flash-lite"
+ENGINE_LABELS = {"haiku": "Claude Haiku", "gemini": "Gemini"}
+# Lama Haiku berpikir sebanding dengan jumlah item per panggilan, jadi dipecah kecil dan
+# dijalankan bersamaan. Tanpa berpikir memang lebih cepat, tetapi akurasinya jatuh.
+HAIKU_BATCH_SIZE = 2
+HAIKU_PARALLEL = 10
 RETRY_WAIT_SECONDS = 60.0
 MAX_RETRIES = 6
 # Tunggu kartu dari beberapa halaman supaya satu request tidak berisi 1-2 item saja.
@@ -44,20 +50,44 @@ BATCH_WAIT_SECONDS = 60.0
 # Di mode saran pemilik akun menunggu hasilnya, jadi lebih cepat dikirim.
 SUGGEST_WAIT_SECONDS = 10.0
 # Naikkan setiap aturan berubah, supaya laporan tidak mencampur hasil aturan lama.
-RULES_VERSION = 3
+RULES_VERSION = 5
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 MIN_CONFIDENCE = 0.6
-SUPPORTED_CATEGORIES = {"prize figure", "scale figure"}
+# Kategori kyou.id -> jenis aturan. Mini figure memakai pengamatan figure, merch punya aturan sendiri.
+CATEGORY_KINDS = {
+    "prize figure": "figure",
+    "scale figure": "figure",
+    "mini figure": "mini",
+    "nendoroid": "mini",
+    "badge": "merch",
+    "plush": "merch",
+    "keychain": "merch",
+    "acrylic stand": "merch",
+    "japanese manga": "merch",
+    "miscellaneous": "merch",
+}
+SUPPORTED_CATEGORIES = set(CATEGORY_KINDS)
+# Nama persis di filter kyou.id.
+CATEGORY_NAMES = [
+    "Prize Figure", "Scale Figure", "Mini Figure", "Nendoroid", "Keychain", "Badge",
+    "Plush", "Acrylic Stand", "Japanese Manga", "Miscellaneous",
+]
+# Pilihan stok -> nilai ordertype di URL kyou.id ("" = semua).
+STOCK_FILTERS = {"ready": "ready", "po": "PO", "semua": ""}
+MERCH_RULES_FILE = "skim_rules_merch.md"
+MINI_RULES_FILE = "skim_rules_mini.md"
+D2D_LAST_REPORT_KEY = "d2d_terakhir"
 
 BAD_MAIN = "Bad Main Image"
 ONLY_ONE = "Image only 1"
 WRONG_NAME = "Wrong Item Name"
+NEEDS_PHOTO = "Perlu Foto Fisik"
 
 Panel = Literal["zoom", "depan", "samping", "belakang", "lain", "ragu"]
 
 
 class Observation(BaseModel):
-    """Pengamatan Gemini untuk satu gambar."""
+    """Pengamatan AI untuk satu gambar."""
 
     item_id: int
     kolase: Literal["kiri_besar", "atas_besar", "tidak", "ragu"]
@@ -78,6 +108,49 @@ class Observation(BaseModel):
     catatan: str
 
 
+class MerchObservation(BaseModel):
+    """Pengamatan AI untuk gambar utama merch."""
+
+    item_id: int
+    foto: Literal["fisik", "resmi", "ragu"]
+    latar: Literal["oranye_studio", "oranye_kain", "meja", "lain", "ragu"]
+    kualitas: Literal["bagus", "jelek", "ragu"]
+    placeholder: bool
+    nama: Literal["cocok", "tidak", "ragu"]
+    keyakinan: float
+    catatan: str
+
+
+MiniPanel = Literal["seluruh_badan", "setengah_badan", "wajah", "lain", "ragu"]
+
+
+class MiniObservation(BaseModel):
+    """Pengamatan AI untuk kolase mini figure / Nendoroid."""
+
+    item_id: int
+    kolase: Literal["kiri_besar", "atas_besar", "tidak", "ragu"]
+    besar: MiniPanel
+    kecil_1: MiniPanel
+    kecil_2: MiniPanel
+    pose_kembar: bool
+    siluet: bool
+    tempelan: bool
+    placeholder: bool
+    hitam_putih: bool
+    nama: Literal["cocok", "tidak", "ragu"]
+    keyakinan: float
+    catatan: str
+
+
+AnyObservation = Observation | MerchObservation | MiniObservation
+# Jenis kategori -> (skema pengamatan, file aturan; None = aturan figure bawaan)
+KIND_SCHEMAS: dict[str, tuple[type[BaseModel], Optional[str]]] = {
+    "figure": (Observation, None),
+    "mini": (MiniObservation, MINI_RULES_FILE),
+    "merch": (MerchObservation, MERCH_RULES_FILE),
+}
+
+
 @dataclass(frozen=True)
 class SkimItem:
     item_id: int
@@ -86,6 +159,11 @@ class SkimItem:
     image_url: str
     image_count: int
     category: str
+    preorder: bool = False
+
+    @property
+    def kind(self) -> str:
+        return category_kind(self.category) or "figure"
 
 
 @dataclass(frozen=True)
@@ -102,6 +180,8 @@ class ImageFacts:
     bars: bool = False
     backdrop_differs: bool = False
     plain_backdrop: bool = False
+    # Merch: "studio" (oranye terang rata), "redup" (oranye kemerahan/gelap), "bukan", "" = tidak diukur
+    orange: str = ""
 
 
 class QuotaExhausted(Exception):
@@ -116,13 +196,32 @@ def parse_categories(raw: str) -> list[str]:
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
+def search_url(category: str, stock: str) -> str:
+    """URL pencarian kyou.id untuk tab Yukinoshita."""
+    params = {"category": category}
+    if STOCK_FILTERS[stock]:
+        params["ordertype"] = STOCK_FILTERS[stock]
+    params.update({"page": "1,40", "sort": "newest", "sold": "false", "showcast": "false"})
+    return "https://kyou.id/search?" + urlencode(params)
+
+
+def default_stock(category: str) -> str:
+    """Merch hanya di-skim saat ready stock. Figure dan mini figure semua stok."""
+    return "ready" if category_kind(category) == "merch" else "semua"
+
+
+def category_kind(raw: str) -> Optional[str]:
+    """Jenis aturan untuk filter kategori, atau None jika campur jenis / tidak didukung."""
+    kinds = {CATEGORY_KINDS.get(name.lower()) for name in parse_categories(raw)}
+    return kinds.pop() if len(kinds) == 1 and None not in kinds else None
+
+
 def is_supported_category(raw: str) -> bool:
-    names = {name.lower() for name in parse_categories(raw)}
-    return bool(names) and names <= SUPPORTED_CATEGORIES
+    return category_kind(raw) is not None
 
 
-def parse_item(raw: object) -> Optional[SkimItem]:
-    """Validasi satu kartu dari extension. Kembalikan None jika tidak layak dinilai."""
+def parse_item(raw: object, any_category: bool = False) -> Optional[SkimItem]:
+    """Validasi satu kartu dari extension. Kembalikan None jika tidak layak dipakai."""
     if not isinstance(raw, dict):
         return None
     try:
@@ -142,16 +241,169 @@ def parse_item(raw: object) -> Optional[SkimItem]:
         or not re.fullmatch(r"/items/\d+(/[\w\-.%]*)?", path)
         or image.scheme != "https"
         or image.netloc != "kyoucdn.id"
-        or not is_supported_category(category)
+        or not (category.strip() if any_category else is_supported_category(category))
     ):
         return None
-    return SkimItem(item_id, name, f"https://kyou.id{path}", image_url, image_count, category)
+    return SkimItem(
+        item_id, name, f"https://kyou.id{path}", image_url, image_count, category[:200],
+        raw.get("preorder") is True,
+    )
 
 
 def decide(
+    item: SkimItem, seen: Optional[AnyObservation], facts: ImageFacts = ImageFacts()
+) -> Verdict:
+    """Terapkan standar Kyou pada hasil pengamatan, sesuai jenis kategorinya."""
+    if item.kind == "merch":
+        return decide_merch(item, seen if isinstance(seen, MerchObservation) else None, facts)
+    if item.kind == "mini":
+        return decide_mini(item, seen if isinstance(seen, MiniObservation) else None, facts)
+    return decide_figure(item, seen if isinstance(seen, Observation) else None, facts)
+
+
+def _finish(reasons: list[str], notes: list[str], unsure: bool) -> Verdict:
+    status = "revision" if reasons else "ragu" if unsure else "checked"
+    return Verdict(status, tuple(reasons), "; ".join(notes))
+
+
+def decide_merch(
+    item: SkimItem, seen: Optional[MerchObservation], facts: ImageFacts = ImageFacts()
+) -> Verdict:
+    """Merch ready stock: gambar utama harus foto fisik berlatar oranye studio."""
+    reasons: list[str] = [ONLY_ONE] if item.image_count == 1 else []
+    notes: list[str] = []
+    unsure = False
+    if facts.bars:
+        reasons.append(BAD_MAIN)
+        notes.append("ada pita hitam di tepi")
+    if seen is None:
+        return _finish(reasons, notes + ["gambar utama gagal dinilai"], True)
+
+    problems: list[str] = []
+    official = False
+    studio = facts.orange == "studio"
+    if seen.placeholder:
+        official = True
+        problems.append("placeholder")
+    elif seen.foto == "resmi":
+        if studio:
+            # Latar oranye studio hampir pasti foto toko, jadi AI-nya mungkin salah.
+            unsure = True
+            notes.append("AI bilang gambar resmi, tapi latarnya oranye studio")
+        else:
+            official = True
+            problems.append("masih gambar resmi, belum foto fisik")
+    elif seen.foto == "ragu":
+        unsure = True
+        notes.append("tidak jelas foto fisik atau gambar resmi")
+    else:
+        background_bad = seen.latar in ("oranye_kain", "meja", "lain") or facts.orange in ("redup", "bukan")
+        if seen.latar == "oranye_studio" and facts.orange in ("redup", "bukan"):
+            unsure = True
+            notes.append("AI bilang latar studio, tapi warnanya tidak oranye terang")
+        elif seen.latar in ("oranye_kain", "meja", "lain") and studio:
+            unsure = True
+            notes.append(f"AI bilang latar {seen.latar}, tapi tepinya oranye studio")
+        elif background_bad:
+            label = {"oranye_kain": "latar kain/oranye redup", "meja": "latar meja", "lain": "latar bukan oranye"}
+            problems.append(label.get(seen.latar, "latar oranye redup"))
+        elif seen.latar == "ragu":
+            unsure = True
+            notes.append("latar tidak jelas")
+        if seen.kualitas == "jelek":
+            problems.append("foto gelap/kusam")
+        elif seen.kualitas == "ragu":
+            unsure = True
+            notes.append("kualitas foto tidak jelas")
+        if not facts.orange and seen.latar == "oranye_studio" and not problems:
+            # Warna tidak terukur (Pillow tidak ada / gambar gagal dibaca): jangan Checked sendiri.
+            unsure = True
+            notes.append("warna latar tidak terukur")
+
+    if seen.keyakinan < MIN_CONFIDENCE:
+        unsure = True
+        notes.append(f"keyakinan rendah ({seen.keyakinan:.2f})")
+        notes.extend(problems)
+    else:
+        if official:
+            reasons.append(NEEDS_PHOTO)
+        if problems and BAD_MAIN not in reasons:
+            reasons.append(BAD_MAIN)
+        notes.extend(problems)
+        if seen.nama == "tidak":
+            reasons.append(WRONG_NAME)
+            notes.append("nama tidak cocok")
+    if seen.catatan.strip():
+        notes.append(seen.catatan.strip()[:200])
+    return _finish(reasons, notes, unsure)
+
+
+def decide_mini(
+    item: SkimItem, seen: Optional[MiniObservation], facts: ImageFacts = ImageFacts()
+) -> Verdict:
+    """Mini figure / Nendoroid: kolase 3 panel, semua seluruh badan, tanpa pose kembar.
+
+    Foto resmi pabrikan boleh, jadi latar tidak dinilai. Nendoroid memenuhi panel, jadi
+    tangan atau alas yang terpotong tepi panel tetap dihitung seluruh badan.
+    """
+    reasons: list[str] = [ONLY_ONE] if item.image_count == 1 else []
+    notes: list[str] = []
+    unsure = False
+    if facts.bars:
+        reasons.append(BAD_MAIN)
+        notes.append("ada pita hitam di tepi")
+    if seen is None:
+        return _finish(reasons, notes + ["gambar utama gagal dinilai"], True)
+
+    problems = [
+        label
+        for label, found in (
+            ("siluet", seen.siluet),
+            ("placeholder", seen.placeholder),
+            ("hitam putih", seen.hitam_putih),
+            ("ada gambar tempelan", seen.tempelan),
+        )
+        if found
+    ]
+    if seen.kolase == "tidak":
+        problems.append("bukan kolase")
+    elif seen.kolase == "ragu":
+        unsure = True
+        notes.append("susunan kolase tidak jelas")
+    else:
+        for label, actual in (("panel besar", seen.besar), ("kecil pertama", seen.kecil_1),
+                              ("kecil kedua", seen.kecil_2)):
+            if actual in ("setengah_badan", "wajah"):
+                problems.append(f"{label} zoom ({actual.replace('_', ' ')}), harusnya full body")
+            elif actual == "ragu":
+                unsure = True
+                notes.append(f"{label} ragu")
+            elif actual == "lain":
+                unsure = True
+                notes.append(f"{label} bukan foto figure")
+        if seen.pose_kembar:
+            problems.append("ada dua panel dengan pose sama")
+
+    if seen.keyakinan < MIN_CONFIDENCE:
+        unsure = True
+        notes.append(f"keyakinan rendah ({seen.keyakinan:.2f})")
+        notes.extend(problems)
+    else:
+        if problems and BAD_MAIN not in reasons:
+            reasons.append(BAD_MAIN)
+        notes.extend(problems)
+        if seen.nama == "tidak":
+            reasons.append(WRONG_NAME)
+            notes.append("nama tidak cocok")
+    if seen.catatan.strip():
+        notes.append(seen.catatan.strip()[:200])
+    return _finish(reasons, notes, unsure)
+
+
+def decide_figure(
     item: SkimItem, seen: Optional[Observation], facts: ImageFacts = ImageFacts()
 ) -> Verdict:
-    """Terapkan standar Kyou pada hasil pengamatan."""
+    """Prize / Scale Figure."""
     reasons: list[str] = []
     notes: list[str] = []
     unsure = False
@@ -259,6 +511,41 @@ def has_black_bars(data: bytes) -> bool:
     return (black((0, 0, 100, 3)) and black((0, 97, 100, 100))) or (
         black((0, 0, 3, 100)) and black((97, 0, 100, 100))
     )
+
+
+def measure_orange(data: bytes) -> str:
+    """Ukur latar foto fisik merch dari 4 sudut dan 2 sisi tengah (butuh Pillow).
+
+    Pada contoh pemilik, kertas studio Kyou ber-hue 23-39 derajat dan hampir putih terang
+    (value >= 0.99). Kain dan dinding oranye kemerahan (hue 12-18) dan lebih gelap.
+    Kembalikan "studio", "redup", "bukan", atau "" jika tidak bisa diukur.
+    """
+    try:
+        from PIL import Image, ImageStat
+    except ImportError:
+        return ""
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            image = source.convert("RGB").resize((200, 200))
+    except (OSError, ValueError):
+        return ""
+    boxes = ((2, 2, 18, 18), (182, 2, 198, 18), (2, 182, 18, 198), (182, 182, 198, 198),
+             (2, 90, 18, 110), (182, 90, 198, 110))
+    studio = dim = 0
+    for box in boxes:
+        stat = ImageStat.Stat(image.crop(box))
+        red, green, blue = (value / 255 for value in stat.mean)
+        hue, saturation, value = colorsys.rgb_to_hsv(red, green, blue)
+        hue *= 360
+        if max(stat.stddev) >= 12 or saturation < 0.4 or not 5 <= hue <= 45:
+            continue
+        if 20 <= hue <= 45 and saturation >= 0.45 and value >= 0.95:
+            studio += 1
+        else:
+            dim += 1
+    if studio >= 3:
+        return "studio"
+    return "redup" if dim >= 3 else "bukan"
 
 
 def measure_backdrop(data: bytes) -> tuple[bool, bool]:
@@ -375,6 +662,16 @@ class SkimStore:
                     item_id INTEGER PRIMARY KEY,
                     status TEXT NOT NULL, reasons TEXT NOT NULL, created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS samples (
+                    item_id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL, url TEXT NOT NULL, image_url TEXT NOT NULL,
+                    image_count INTEGER NOT NULL, category TEXT NOT NULL,
+                    status TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS dismissed (
+                    item_id INTEGER PRIMARY KEY, created_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS requests (
                     id INTEGER PRIMARY KEY, day TEXT NOT NULL, model TEXT NOT NULL,
                     success INTEGER NOT NULL, items INTEGER NOT NULL,
@@ -398,11 +695,14 @@ class SkimStore:
         """Item dinilai ulang hanya jika gambar utama atau jumlah gambarnya berubah."""
         with self._connect() as db:
             row = db.execute(
-                "SELECT 1 FROM predictions WHERE item_id=? AND image_url=? AND image_count=?"
+                "SELECT observation FROM predictions WHERE item_id=? AND image_url=? AND image_count=?"
                 " AND version=?",
                 (item.item_id, item.image_url, item.image_count, RULES_VERSION),
             ).fetchone()
-        return row is not None
+        if row is None:
+            return False
+        # Mini figure sempat dinilai dengan aturan figure (21 Des). Nilai ulang dengan aturannya sendiri.
+        return item.kind != "mini" or '"pose_kembar"' in (row["observation"] or "")
 
     def save_prediction(
         self, item: SkimItem, verdict: Verdict, seen: Optional[Observation], model: str
@@ -418,6 +718,26 @@ class SkimStore:
                 ),
             )
 
+    def save_sample(self, item: SkimItem, status: str, detail: str) -> bool:
+        """Catat contoh tanda untuk mempelajari kategori baru. True jika itemnya baru."""
+        with self._connect() as db:
+            known = db.execute("SELECT 1 FROM samples WHERE item_id=?", (item.item_id,)).fetchone()
+            db.execute(
+                "INSERT OR REPLACE INTO samples VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    item.item_id, item.name, item.url, item.image_url, item.image_count,
+                    item.category, status, detail, _now(),
+                ),
+            )
+        return known is None
+
+    def sample_counts(self) -> list[sqlite3.Row]:
+        with self._connect() as db:
+            return db.execute(
+                "SELECT category, SUM(status='checked') AS checked, SUM(status='revision') AS revision"
+                " FROM samples GROUP BY category ORDER BY category"
+            ).fetchall()
+
     def save_label(
         self, item_id: int, status: str, reasons: list[str], source: str = "sendiri"
     ) -> None:
@@ -431,14 +751,59 @@ class SkimStore:
         """Semua item yang pernah dinilai, terbaru dulu, lengkap dengan tanda pemilik akun."""
         with self._connect() as db:
             rows = db.execute(
-                "SELECT p.item_id AS itemId, p.name, p.url, p.image_url AS imageUrl, p.category,"
+                "SELECT p.item_id AS itemId, p.name, p.url, p.image_url AS imageUrl, p.category, p.image_count AS imageCount,"
                 " p.status, p.reasons, p.note, p.created_at AS judgedAt,"
-                " l.status AS mark, l.source AS markSource, l.created_at AS markedAt"
+                " l.status AS mark, l.source AS markSource, l.created_at AS markedAt,"
+                " d.item_id IS NOT NULL AS dismissed"
                 " FROM predictions p LEFT JOIN labels l USING (item_id)"
+                " LEFT JOIN dismissed d USING (item_id)"
                 " ORDER BY p.created_at DESC, p.item_id LIMIT ?",
                 (limit,),
             ).fetchall()
-        return [{**dict(r), "reasons": json.loads(r["reasons"])} for r in rows]
+        return [
+            {**dict(r), "reasons": json.loads(r["reasons"]), "dismissed": bool(r["dismissed"])} for r in rows
+        ]
+
+    def get_meta(self, key: str) -> str:
+        with self._connect() as db:
+            row = db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else ""
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._connect() as db:
+            db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, value))
+
+    def count_marks(self, since: str, until: str) -> dict[str, int]:
+        """Jumlah tandamu di kyou.id dalam rentang waktu (ISO WIB). Satu item = tanda terakhirnya."""
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT status, COUNT(*) AS n FROM labels WHERE created_at > ? AND created_at <= ? GROUP BY status",
+                (since, until),
+            ).fetchall()
+        counts = {"checked": 0, "revision": 0}
+        counts.update({r["status"]: r["n"] for r in rows if r["status"] in counts})
+        return counts
+
+    def d2d_window(self) -> tuple[str, str]:
+        """Sejak laporan D2D terakhir (atau awal hari ini) sampai sekarang."""
+        now = _now()
+        since = self.get_meta(D2D_LAST_REPORT_KEY) or now[:10] + "T00:00:00+07:00"
+        return since, now
+
+    def set_dismissed(self, item_id: int, dismissed: bool) -> None:
+        """Saran yang kamu tolak dari riwayat: hilang dari antrean, tercatat di laporan."""
+        with self._connect() as db:
+            if dismissed:
+                db.execute("INSERT OR REPLACE INTO dismissed VALUES (?,?)", (item_id, _now()))
+            else:
+                db.execute("DELETE FROM dismissed WHERE item_id=?", (item_id,))
+
+    def dismissed_count(self) -> int:
+        with self._connect() as db:
+            return db.execute(
+                "SELECT COUNT(*) FROM dismissed d JOIN predictions p USING (item_id) WHERE p.version=?",
+                (RULES_VERSION,),
+            ).fetchone()[0]
 
     def suggestions(self, item_ids: list[int]) -> dict[str, dict]:
         with self._connect() as db:
@@ -467,11 +832,13 @@ class SkimStore:
                 (_now()[:10], model, int(success), items, input_tokens, output_tokens, RULES_VERSION),
             )
 
-    def requests_today(self) -> int:
+    def requests_today(self, claude: Optional[bool] = None) -> int:
+        """Semua request hari ini, atau hanya milik Claude / hanya milik Gemini."""
+        query = "SELECT COUNT(*) FROM requests WHERE day=?"
+        if claude is not None:
+            query += " AND model LIKE 'claude-%'" if claude else " AND model NOT LIKE 'claude-%'"
         with self._connect() as db:
-            return db.execute(
-                "SELECT COUNT(*) FROM requests WHERE day=?", (_now()[:10],)
-            ).fetchone()[0]
+            return db.execute(query, (_now()[:10],)).fetchone()[0]
 
     def compared(self) -> list[sqlite3.Row]:
         with self._connect() as db:
@@ -522,6 +889,9 @@ def build_report(store: SkimStore) -> str:
     lines = [f"**📊 Laporan skim (aturan v{RULES_VERSION})**"]
     if len(everything) > len(rows):
         lines.append(f"Saran Revision yang kamu setujui: **{len(everything) - len(rows)} item**")
+    dismissed = store.dismissed_count()
+    if dismissed:
+        lines.append(f"Saran Revision yang kamu tolak di riwayat: **{dismissed} item**")
     if not rows:
         lines.append("Belum ada item yang dinilai sekaligus kamu tandai.")
     else:
@@ -543,6 +913,17 @@ def build_report(store: SkimStore) -> str:
                 by_model.setdefault(r["model"], []).append(r["status"] == r["label"])
         for model, results in by_model.items():
             lines.append(f"• `{model}`: cocok {sum(results)}/{len(results)}")
+        by_category: dict[str, list[sqlite3.Row]] = {}
+        for r in rows:
+            by_category.setdefault(r["category"], []).append(r)
+        if len(by_category) > 1:
+            for category, group in sorted(by_category.items()):
+                checked = [r for r in group if r["status"] == "checked"]
+                wrong = sum(r["label"] == "revision" for r in checked)
+                lines.append(
+                    f"• {category}: cocok {sum(r['status'] == r['label'] for r in group)}/{len(group)},"
+                    f" kelolosan {wrong}/{len(checked)}"
+                )
         examples = missed[-5:] + strict[-3:]
         if examples:
             lines.append("\n**Beda pendapat terakhir:**")
@@ -583,21 +964,21 @@ def history_messages(store: SkimStore) -> tuple[str, str]:
     return "\n".join(lines), buffer.getvalue()
 
 
-class GeminiJudge:
-    """Menilai satu batch gambar, pindah model/key hanya di antara model skim."""
+class ImageJudge:
+    """Menilai satu batch gambar dengan mesin terpilih. Tidak pindah mesin di tengah sesi."""
 
     def __init__(
         self,
-        clients: list,
-        models: list[str],
+        engines: dict[str, list[tuple[int, object, str]]],
         store: SkimStore,
         rules_path: Path,
         cooldown_remaining: Callable[[int, str], float],
         record_failure: Callable[[int, str, Exception], None],
         max_requests_per_day: int,
     ) -> None:
-        self._clients = clients
-        self._models = models
+        # nama mesin -> urutan (nomor key, client, model) yang boleh dicoba
+        self.engines = {name: targets for name, targets in engines.items() if targets}
+        self.engine = next(iter(self.engines), "")
         self._store = store
         self._rules_path = rules_path
         self._cooldown_remaining = cooldown_remaining
@@ -605,6 +986,14 @@ class GeminiJudge:
         self._max_requests = max_requests_per_day
         self.facts: dict[int, ImageFacts] = {}
         self._layouts: dict[int, Optional[str]] = {}
+
+    @property
+    def batch_size(self) -> int:
+        return HAIKU_BATCH_SIZE if self.engine == "haiku" else BATCH_SIZE
+
+    @property
+    def parallel(self) -> int:
+        return HAIKU_PARALLEL if self.engine == "haiku" else 1
 
     async def _download(self, session: aiohttp.ClientSession, item: SkimItem):
         urls = [item.image_url.replace("/thumbnail/", "/", 1), item.image_url]
@@ -618,8 +1007,14 @@ class GeminiJudge:
                     while len(data) <= MAX_IMAGE_BYTES and not response.content.at_eof():
                         data += await response.content.read(MAX_IMAGE_BYTES + 1 - len(data))
                     if data and len(data) <= MAX_IMAGE_BYTES:
-                        self.facts[item.item_id] = ImageFacts(has_black_bars(data), *measure_backdrop(data))
                         parts = [types.Part.from_bytes(data=data, mime_type=mime)]
+                        if item.kind == "merch":
+                            # Merch tidak berupa kolase, jadi cukup gambar utama dan warna latarnya.
+                            self.facts[item.item_id] = ImageFacts(
+                                has_black_bars(data), orange=measure_orange(data)
+                            )
+                            return parts
+                        self.facts[item.item_id] = ImageFacts(has_black_bars(data), *measure_backdrop(data))
                         layout = divider_layout(data)
                         self._layouts[item.item_id] = layout
                         panels = None if layout == "atas_besar" else enlarge_small_panels(data)
@@ -633,7 +1028,13 @@ class GeminiJudge:
                 continue
         return None
 
-    async def __call__(self, items: list[SkimItem]) -> tuple[dict[int, Observation], str]:
+    async def __call__(self, items: list[SkimItem]) -> tuple[dict[int, AnyObservation], str]:
+        """Satu batch harus satu jenis aturan (figure/mini atau merch)."""
+        kind = items[0].kind if items else "figure"
+        if any(item.kind != kind for item in items):
+            raise ValueError("batch skim mencampur jenis kategori")
+        merch = kind == "merch"
+        schema, rules_file = KIND_SCHEMAS[kind]
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
             images = await asyncio.gather(*(self._download(session, item) for item in items))
         parts: list[types.Part] = []
@@ -646,46 +1047,52 @@ class GeminiJudge:
         if not expected:
             return {}, "-"
 
+        haiku = self.engine == "haiku"
+        rules_path = self._rules_path.with_name(rules_file) if rules_file else self._rules_path
+        rules = rules_path.read_text(encoding="utf-8")
         config = types.GenerateContentConfig(
-            system_instruction=self._rules_path.read_text(encoding="utf-8"),
+            # Untuk Haiku, format di prompt lebih cepat dan hemat daripada skema.
+            system_instruction=rules + (json_format_prompt(schema) if haiku else ""),
             temperature=0.0,
             response_mime_type="application/json",
-            response_schema=list[Observation],
+            response_schema=None if haiku else list[schema],
             media_resolution=types.MediaResolution.MEDIA_RESOLUTION_MEDIUM,
         )
-        for model in self._models:
-            for key_index, client in enumerate(self._clients):
-                if self._cooldown_remaining(key_index, model) > 0:
-                    continue
-                if self._store.requests_today() >= self._max_requests:
-                    raise QuotaExhausted("jatah request skim hari ini habis")
-                try:
-                    response = await asyncio.wait_for(
-                        client.aio.models.generate_content(
-                            model=model,
-                            contents=[types.Content(role="user", parts=parts)],
-                            config=config,
-                        ),
-                        timeout=90,
-                    )
-                except Exception as error:
-                    self._store.record_request(model, False, 0)
-                    self._record_failure(key_index, model, error)
-                    print(f"[SKIM] {model} key #{key_index + 1} gagal: {type(error).__name__}")
-                    continue
-                usage = response.usage_metadata
-                seen = {
-                    item_id: correct_layout(found, self._layouts.get(item_id))
-                    for item_id, found in _parse_observations(response.text or "", expected).items()
-                }
-                self._store.record_request(
-                    model,
-                    True,
-                    len(expected),
-                    (usage.prompt_token_count or 0) if usage else 0,
-                    (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0) if usage else 0,
+        timeout = 120 if haiku else 90
+        # Batasnya dihitung per 10 item, jadi panggilan kecil Haiku dapat jatah lebih banyak.
+        limit = self._max_requests * (BATCH_SIZE // self.batch_size)
+        for key_index, client, model in self.engines.get(self.engine, []):
+            if self._cooldown_remaining(key_index, model) > 0:
+                continue
+            if self._store.requests_today(claude=haiku) >= limit:
+                raise QuotaExhausted("jatah request skim hari ini habis")
+            try:
+                response = await asyncio.wait_for(
+                    client.aio.models.generate_content(
+                        model=model,
+                        contents=[types.Content(role="user", parts=parts)],
+                        config=config,
+                    ),
+                    timeout=timeout,
                 )
-                return seen, model
+            except Exception as error:
+                self._store.record_request(model, False, 0)
+                self._record_failure(key_index, model, error)
+                print(f"[SKIM] {model} key #{key_index + 1} gagal: {type(error).__name__}")
+                continue
+            usage = response.usage_metadata
+            seen = {
+                item_id: found if merch else correct_layout(found, self._layouts.get(item_id))
+                for item_id, found in _parse_observations(response.text or "", expected, schema).items()
+            }
+            self._store.record_request(
+                model,
+                True,
+                len(expected),
+                (usage.prompt_token_count or 0) if usage else 0,
+                (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0) if usage else 0,
+            )
+            return seen, model
         raise ModelsBusy("model skim sedang limit atau server penuh")
 
 
@@ -696,16 +1103,32 @@ def correct_layout(seen: Observation, measured: Optional[str]) -> Observation:
     return seen
 
 
-def _parse_observations(text: str, expected: set[int]) -> dict[int, Observation]:
+def json_format_prompt(model: type[BaseModel] = Observation) -> str:
+    schema = model.model_json_schema()
+    lines = []
+    for name, field in schema["properties"].items():
+        if "$ref" in field:
+            field = schema["$defs"][field["$ref"].split("/")[-1]]
+        lines.append(f"{name}: " + ("|".join(field["enum"]) if "enum" in field else field["type"]))
+    return (
+        "\n\nJawab HANYA dengan array JSON satu baris tanpa pagar kode, satu objek per item_id,"
+        " semua kunci wajib:\n" + "\n".join(lines) + '\n"catatan" maksimal 8 kata.'
+    )
+
+
+def _parse_observations(
+    text: str, expected: set[int], model: type[BaseModel] = Observation
+) -> dict[int, AnyObservation]:
     try:
-        raw_items = json.loads(text)
+        # Kadang ada teks atau pagar kode di sekitar array.
+        raw_items = json.loads(text[text.find("[") : text.rfind("]") + 1])
     except json.JSONDecodeError:
         return {}
-    found: dict[int, Observation] = {}
+    found: dict[int, AnyObservation] = {}
     duplicated: set[int] = set()
     for raw in raw_items if isinstance(raw_items, list) else []:
         try:
-            seen = Observation.model_validate(raw)
+            seen = model.model_validate(raw)
         except ValueError:
             continue
         if seen.item_id in found:
@@ -716,7 +1139,7 @@ def _parse_observations(text: str, expected: set[int]) -> dict[int, Observation]
     return {item_id: seen for item_id, seen in found.items() if item_id not in duplicated}
 
 
-Judge = Callable[[list[SkimItem]], Awaitable[tuple[dict[int, Observation], str]]]
+Judge = Callable[[list[SkimItem]], Awaitable[tuple[dict[int, AnyObservation], str]]]
 
 
 class SkimAgent:
@@ -725,6 +1148,8 @@ class SkimAgent:
         self._judge = judge
         self._facts: dict[int, ImageFacts] = getattr(judge, "facts", {})
         self.mode = "bayangan"
+        self.target_category = ""
+        self.target_url = ""
         self._token = token
         self.active = False
         self.include_marked = False
@@ -741,8 +1166,13 @@ class SkimAgent:
         self._runner: Optional[web.AppRunner] = None
 
     # ---- kontrol dari Discord ----
-    def start_session(self, limit: int, include_marked: bool, mode: str = "bayangan") -> None:
+    def start_session(
+        self, limit: int, include_marked: bool, mode: str = "bayangan", category: str = "", stock: str = ""
+    ) -> None:
+        """Dengan `category`, extension membuka tab Yukinoshita sendiri di filter itu."""
         self.mode = mode
+        self.target_category = category
+        self.target_url = search_url(category, stock or default_stock(category)) if category else ""
         self._queue.clear()
         self._queued_ids.clear()
         self.limit = limit
@@ -760,11 +1190,20 @@ class SkimAgent:
 
     def status_text(self) -> str:
         connected = time.monotonic() - self.last_seen < 15 if self.last_seen else False
+        label = ENGINE_LABELS.get(getattr(self._judge, "engine", ""), "")
+        engine = f", mesin {label}" if label else ""
         return (
-            f"**Skim:** {'🟢 aktif' if self.active else '⚪ mati'}, mode {self.mode} ({self.message})\n"
+            f"**Skim:** {'🟢 aktif' if self.active else '⚪ mati'}, mode {self.mode}{engine} ({self.message})\n"
             f"**Extension:** {'terhubung' if connected else 'belum terhubung'}\n"
             f"**Sesi ini:** {self.judged}/{self.accepted} dinilai, batas {self.limit}\n"
-            f"**Request Gemini hari ini:** {self.store.requests_today()}"
+            f"**Request AI hari ini:** {self.store.requests_today()}\n"
+            + "**Tandamu sejak laporan D2D terakhir:** {revision} Revision (Screening), {checked} Checked (Skim Image)".format(
+                **self.store.count_marks(*self.store.d2d_window())
+            )
+            + "".join(
+                f"\n**Contoh {row['category']}:** {row['checked']} Checked, {row['revision']} Revision"
+                for row in self.store.sample_counts()
+            )
         )
 
     # ---- server lokal ----
@@ -775,6 +1214,8 @@ class SkimAgent:
         app.router.add_post("/skim/label", self._handle_label)
         app.router.add_get("/skim/history", self._handle_history)
         app.router.add_post("/skim/suggestions", self._handle_suggestions)
+        app.router.add_post("/skim/stop", self._handle_stop)
+        app.router.add_post("/skim/dismiss", self._handle_dismiss)
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
         await web.TCPSite(self._runner, HOST, PORT).start()
@@ -808,6 +1249,8 @@ class SkimAgent:
             "judged": self.judged,
             "limit": self.limit,
             "message": self.message,
+            "targetCategory": self.target_category,
+            "targetUrl": self.target_url,
         }
 
     async def _handle_status(self, request: web.Request) -> web.Response:
@@ -818,12 +1261,17 @@ class SkimAgent:
         raw_items = payload.get("items")
         if not isinstance(raw_items, list):
             return web.json_response({"error": "items wajib berupa daftar"}, status=400)
-        if self.active:
+        if self.active and self.mode == "belajar":
+            self._learn(raw_items[:100])
+        elif self.active:
             for raw in raw_items[:100]:
                 item = parse_item(raw)
                 if item is None or item.item_id in self._queued_ids:
                     continue
                 if raw.get("marked") and not self.include_marked:
+                    continue
+                if item.preorder and item.kind == "merch":
+                    # Merch PO belum ada barangnya untuk difoto, jadi tidak dinilai.
                     continue
                 if self.accepted >= self.limit:
                     break
@@ -835,6 +1283,20 @@ class SkimAgent:
             self._wake.set()
         return web.json_response(self._state())
 
+    def _learn(self, raw_items: list) -> None:
+        """Mode belajar: simpan kartu yang sudah ditandai, tanpa AI dan tanpa saran."""
+        for raw in raw_items:
+            item = parse_item(raw, any_category=True)
+            if item is None or raw.get("markStatus") not in ("checked", "revision"):
+                continue
+            if self.store.save_sample(item, raw["markStatus"], str(raw.get("markDetail") or "")[:300]):
+                self.accepted += 1
+                self.judged += 1
+            if self.accepted >= self.limit:
+                self.stop_session("selesai, batas contoh tercapai")
+                return
+        self.message = "mencatat contoh"
+
     async def _handle_history(self, request: web.Request) -> web.Response:
         return web.json_response({"items": self.store.history()})
 
@@ -843,8 +1305,26 @@ class SkimAgent:
         if not isinstance(ids, list) or not all(type(i) is int for i in ids) or len(ids) > 200:
             return web.json_response({"error": "ids tidak valid"}, status=400)
         # Di mode bayangan tebakan tidak boleh terlihat, supaya pembandingnya jujur.
-        found = self.store.suggestions(ids) if ids and self.mode == "saran" else {}
-        return web.json_response({"suggestions": found})
+        judged = self.store.suggestions(ids) if ids else {}
+        found = judged if self.mode == "saran" else {}
+        # Item yang masih antre, supaya tab Yukinoshita tahu kapan boleh pindah halaman.
+        pending = [i for i in ids if i in self._queued_ids and str(i) not in judged]
+        return web.json_response({"suggestions": found, "pending": pending})
+
+    async def _handle_dismiss(self, request: web.Request) -> web.Response:
+        payload = await _read_json(request)
+        item_id = payload.get("itemId")
+        if type(item_id) is not int:
+            return web.json_response({"error": "itemId tidak valid"}, status=400)
+        self.store.set_dismissed(item_id, payload.get("dismissed") is not False)
+        return web.json_response(self._state())
+
+    async def _handle_stop(self, request: web.Request) -> web.Response:
+        """Tab Yukinoshita berhenti sendiri: halaman habis, filter diubah, atau tabnya ditutup."""
+        payload = await _read_json(request)
+        if self.active and payload.get("sessionId") == self.session_id:
+            self.stop_session(str(payload.get("reason") or "dihentikan dari extension")[:120])
+        return web.json_response(self._state())
 
     async def _handle_label(self, request: web.Request) -> web.Response:
         payload = await _read_json(request)
@@ -862,11 +1342,13 @@ class SkimAgent:
     async def _work(self) -> None:
         while True:
             await self._wake.wait()
+            size = getattr(self._judge, "batch_size", BATCH_SIZE)
+            slots = asyncio.Semaphore(getattr(self._judge, "parallel", 1))
             wait = SUGGEST_WAIT_SECONDS if self.mode == "saran" else BATCH_WAIT_SECONDS
             deadline = time.monotonic() + wait
             while (
                 self.active
-                and len(self._queue) < BATCH_SIZE
+                and len(self._queue) < size
                 and self.accepted < self.limit
                 and time.monotonic() < deadline
             ):
@@ -875,15 +1357,23 @@ class SkimAgent:
             while self.active and self._queue:
                 # Sisa yang sedikit menunggu kartu berikutnya, kecuali waktunya habis.
                 if (
-                    len(self._queue) < BATCH_SIZE
+                    len(self._queue) < size
                     and self.accepted < self.limit
                     and time.monotonic() < deadline
                 ):
                     self._wake.set()
                     break
-                batch = [self._queue.popleft() for _ in range(min(BATCH_SIZE, len(self._queue)))]
+                batches: list[list[SkimItem]] = []
+                # Haiku mengambil semua antrean, dan slot membatasi yang jalan bersamaan.
+                while self._queue and (not batches or size < BATCH_SIZE):
+                    batches.append(self._take(size))
+                results = await asyncio.gather(
+                    *(self._judge_in_slot(slots, batch) for batch in batches), return_exceptions=True
+                )
                 try:
-                    await self._judge_with_retry(batch)
+                    for result in results:
+                        if isinstance(result, BaseException):
+                            raise result
                 except (QuotaExhausted, ModelsBusy) as error:
                     self.stop_session(f"berhenti: {error}")
                 except Exception as error:
@@ -891,6 +1381,27 @@ class SkimAgent:
                     self.stop_session(f"berhenti karena error {type(error).__name__}")
             if self.active and self.accepted >= self.limit:
                 self.stop_session("selesai, batas item tercapai")
+
+    def _take(self, size: int) -> list[SkimItem]:
+        """Ambil sampai `size` item dengan jenis aturan yang sama seperti item terdepan."""
+        kind = self._queue[0].kind
+        batch: list[SkimItem] = []
+        rest: deque[SkimItem] = deque()
+        while self._queue:
+            item = self._queue.popleft()
+            if len(batch) < size and item.kind == kind:
+                batch.append(item)
+            else:
+                rest.append(item)
+        self._queue = rest
+        return batch
+
+    async def _judge_in_slot(self, slots: asyncio.Semaphore, batch: list[SkimItem]) -> None:
+        session_id = self.session_id
+        async with slots:
+            # Sesi bisa dihentikan saat batch ini masih menunggu giliran.
+            if self.active and self.session_id == session_id:
+                await self._judge_with_retry(batch)
 
     async def _judge_with_retry(self, batch: list[SkimItem]) -> None:
         session_id = self.session_id
@@ -901,7 +1412,7 @@ class SkimAgent:
             except ModelsBusy:
                 if attempt == MAX_RETRIES:
                     raise
-                self.message = f"Gemini sibuk, coba lagi ({attempt + 1}/{MAX_RETRIES})"
+                self.message = f"AI sibuk, coba lagi ({attempt + 1}/{MAX_RETRIES})"
                 await asyncio.sleep(RETRY_WAIT_SECONDS)
                 if not self.active or self.session_id != session_id:
                     return

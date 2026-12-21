@@ -158,8 +158,8 @@ async def ask_yukinon_cli(
     file_paths: list[Path],
     history: list[dict[str, str]],
 ) -> str:
-    if not bot.AI_CLIENTS:
-        raise RuntimeError("`GEMINI_API_KEY` belum diatur di file `.env`.")
+    if not bot.AI_CLIENTS and bot.CLAUDE_CLIENT is None:
+        raise RuntimeError(bot.NO_AI_MESSAGE)
 
     research_ctx = await bot.fetch_urls_context(prompt_text) if bot.extract_urls(prompt_text) else ""
     wants_search = bot.needs_web_search(prompt_text)
@@ -258,7 +258,7 @@ async def ask_yukinon_cli(
                 if printed_len == 0:
                     bot._record_failure_cooldown(key_idx, model_name, e)
                     attempt_notes.append(
-                        f"{model_name} (Key #{key_idx + 1}): {bot.summarize_short_error(e)}"
+                        f"{model_name} ({bot.key_label(key_idx)}): {bot.summarize_short_error(e)}"
                     )
                     full_text = ""
                     grounding_sources.clear()

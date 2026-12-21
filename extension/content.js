@@ -1,7 +1,11 @@
-// Membaca kartu produk, menampilkan saran Yukinoshita, dan menandai Revision
-// HANYA setelah pemilik akun menekan tombol setuju. Checked tidak pernah ditandai di sini.
+// Membaca kartu produk, menampilkan saran Yukinoshita, dan menandai Revision / Checked
+// HANYA setelah pemilik akun menekan tombol setuju. Checked hanya ditandai tab pekerja, setelah disetujui di riwayat.
 (() => {
-  const SUPPORTED = new Set(["prize figure", "scale figure"]);
+  // Harus sama dengan CATEGORY_KINDS di skim_agent.py.
+  const SUPPORTED = new Set([
+    "prize figure", "scale figure", "mini figure", "nendoroid",
+    "badge", "plush", "keychain", "acrylic stand", "japanese manga", "miscellaneous",
+  ]);
   const COLORS = { revision: "#ff5000", checked: "#16a34a", ragu: "#6b7280" };
   const CONFIRM_TIMEOUT = 10000;
   const PAGE_PAUSE = 4000; // jeda sebelum pindah halaman, supaya tidak membebani kyou.id
@@ -15,6 +19,9 @@
   let submitting = false;
   let notice = "";
   let suggestions = {};
+  let pending = [];
+  let botTab = false; // tab ini dibuka extension khusus untuk sesi Yukinoshita
+  let workerJob = null; // tab pekerja: { itemId, reasons } yang disetujui dari riwayat
   const rejected = new Set();
   const badges = new Map(); // itemId -> { badge, root }
   const awaiting = new Map(); // itemId -> resolve, menunggu kyou.id menerima tanda
@@ -29,33 +36,41 @@
 
   const panel = el(
     "div",
-    "position:fixed;left:16px;bottom:16px;z-index:2147483647;background:#1d1d22;color:#fff;max-width:340px;" +
-      "padding:8px 12px;border-radius:8px;font:13px sans-serif;box-shadow:0 2px 12px #0008;display:none",
+    "position:fixed;left:20px;bottom:20px;z-index:2147483647;background:#1d1d22;color:#fff;max-width:440px;" +
+      "padding:14px 18px;border-radius:10px;font:16px/1.4 sans-serif;box-shadow:0 4px 20px #000a;border:2px solid #ff5000;display:none",
   );
   const info = el("div", "");
   const approve = el(
     "button",
-    "display:none;margin-top:8px;padding:6px 10px;background:#ff5000;color:#fff;border:0;border-radius:6px;" +
-      "font:bold 13px sans-serif;cursor:pointer",
+    "display:none;margin-top:12px;padding:10px 16px;background:#ff5000;color:#fff;border:0;border-radius:6px;" +
+      "font:bold 16px sans-serif;cursor:pointer",
   );
   approve.type = "button";
   const history = el(
     "button",
-    "margin-top:8px;padding:0;background:none;color:#9ecbff;border:0;font:12px sans-serif;cursor:pointer;text-decoration:underline",
+    "margin-top:12px;padding:0;background:none;color:#9ecbff;border:0;font:14px sans-serif;cursor:pointer;text-decoration:underline",
     "Lihat riwayat",
   );
   history.type = "button";
   history.addEventListener("click", () => chrome.runtime.sendMessage({ route: "openHistory" }).catch(() => {}));
   const auto = el(
     "button",
-    "display:none;margin:8px 8px 0 0;padding:6px 10px;background:#34343c;color:#fff;border:1px solid #55555f;" +
-      "border-radius:6px;font:13px sans-serif;cursor:pointer",
+    "display:none;margin:12px 10px 0 0;padding:10px 16px;background:#34343c;color:#fff;border:1px solid #55555f;" +
+      "border-radius:6px;font:15px sans-serif;cursor:pointer",
   );
   auto.type = "button";
   const skip = el("button", auto.style.cssText, "Lewati halaman");
   skip.type = "button";
+  const dismiss = el("button", "display:none;" + auto.style.cssText.replace("display:none;", ""), "Tutup notif");
+  dismiss.type = "button";
+  const DISMISS_KEY = "yukinoshita-notif-ditutup";
+  dismiss.addEventListener("click", (event) => {
+    if (!event.isTrusted) return;
+    localStorage.setItem(DISMISS_KEY, sessionId);
+    show("");
+  });
   const tools = el("div", "");
-  tools.append(auto, skip, history);
+  tools.append(auto, skip, dismiss, history);
   panel.append(info, approve, tools);
   document.body.append(panel);
   const show = (text) => {
@@ -70,7 +85,9 @@
   };
 
   const category = () => new URLSearchParams(location.search).get("category") || "";
+  const learning = () => state?.mode === "belajar";
   const supported = () => {
+    if (learning()) return category() !== "";
     const names = category().split(",").map((n) => n.trim().toLowerCase()).filter(Boolean);
     return names.length > 0 && names.every((n) => SUPPORTED.has(n));
   };
@@ -79,7 +96,8 @@
   function readCards() {
     const cards = new Map();
     for (const button of document.querySelectorAll("button")) {
-      if (!/^\W*(checked|revision)$/i.test(button.textContent.trim())) continue;
+      const isMark = /klik untuk mengubah/i.test(button.title);
+      if (!isMark && !/^\W*(checked|revision)$/i.test(button.textContent.trim())) continue;
       let root = button.parentElement;
       while (root && root !== document.body && !(root.querySelector('a[href*="/items/"]') && root.querySelector("img")))
         root = root.parentElement;
@@ -91,6 +109,7 @@
       const image = root.querySelector('a[href*="/items/"] img');
       const count = [...root.querySelectorAll("span")].map((s) => s.textContent.trim().match(/^(\d+) gambar$/)).find(Boolean);
       if (!itemId || !image || !count) continue;
+      const mark = [...root.querySelectorAll("button")].find((b) => /klik untuk mengubah/i.test(b.title));
       cards.set(itemId, {
         root,
         data: {
@@ -100,7 +119,11 @@
           imageUrl: image.src,
           imageCount: Number(count[1]),
           category: category(),
-          marked: [...root.querySelectorAll("button")].some((b) => /klik untuk mengubah/i.test(b.title)),
+          // Merch PO dilewati bot. Filter Ready Stock di halaman tetap jadi penyaring utama.
+          preorder: !/ready\s*stock/i.test(root.textContent) && (/pre[\s-]?order/i.test(root.textContent) || /\bPO\b/.test(root.textContent)),
+          marked: Boolean(mark),
+          markStatus: mark?.textContent.match(/checked|revision/i)?.[0].toLowerCase() || "",
+          markDetail: mark ? `${mark.textContent.trim()} | ${mark.title}` : "",
         },
       });
     }
@@ -165,7 +188,8 @@
 
   function updateButton(cards) {
     const count = selected(cards).length;
-    approve.style.display = count || submitting ? "block" : "none";
+    // Tab Yukinoshita tidak menunggu persetujuan: saran disetujui dari halaman riwayat.
+    approve.style.display = (count || submitting) && !botTab ? "block" : "none";
     approve.disabled = submitting;
     if (!submitting) approve.textContent = `Setujui ${count} saran Revision`;
   }
@@ -220,7 +244,8 @@
     const stable = cards.size === lastCount;
     lastCount = cards.size;
     if (!stable) return;
-    const open = [...cards.values()].filter((c) => !c.data.marked);
+    // Mode belajar hanya mengumpulkan yang sudah ditandai, jadi tidak perlu menunggu.
+    const open = learning() ? [] : [...cards.values()].filter((c) => !c.data.marked);
     if (open.length) {
       if (running.skipped) saveAuto({ ...running, skipped: 0 });
       if (!scrolled) open[0].root.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -261,14 +286,31 @@
   }
   const buttonIn = (root, pattern) => [...root.querySelectorAll("button")].find((b) => pattern.test(b.textContent.trim()));
 
-  async function markRevision(itemId, reasons) {
+  // Checked dari riwayat: tekan tombol Checked di kartu, lalu tunggu kyou.id menerimanya.
+  async function markChecked(itemId) {
     const card = readCards().get(itemId);
-    if (!card || card.data.marked || !suggestionFor(card)) return "dilewati";
+    if (!card || card.data.marked) return "dilewati";
+    const button = buttonIn(card.root, /^\W*checked$/i);
+    if (!button) throw new Error(`tombol Checked #${itemId} tidak ketemu`);
+    const confirmed = new Promise((resolve) => awaiting.set(itemId, resolve));
+    button.click();
+    const mark = await Promise.race([confirmed, wait(CONFIRM_TIMEOUT * 1.5)]);
+    awaiting.delete(itemId);
+    if (popups().length) throw new Error(`kyou.id membuka jendela tak terduga untuk #${itemId}, cek tab pekerja`);
+    if (mark?.status !== "checked") throw new Error(`kyou.id belum mengonfirmasi #${itemId}, cek kartunya`);
+    return "ditandai";
+  }
+
+  async function markRevision(itemId, reasons, fromHistory = false) {
+    const card = readCards().get(itemId);
+    if (!card || card.data.marked || (!fromHistory && !suggestionFor(card))) return "dilewati";
     if (popups().length) throw new Error("tutup dulu jendela alasan yang masih terbuka");
     const open = buttonIn(card.root, /^\W*revision$/i);
     if (!open) throw new Error(`tombol Revision #${itemId} tidak ketemu`);
     open.click();
-    const popup = await until(() => (popups().length === 1 ? popups()[0] : null));
+    // Tab pekerja jalan di belakang, jadi timer-nya diperlambat Chrome: beri waktu lebih lama.
+    const patience = fromHistory ? 15000 : 3000;
+    const popup = await until(() => (popups().length === 1 ? popups()[0] : null), patience);
     if (!popup) throw new Error(`jendela alasan #${itemId} tidak muncul`);
     const cancel = (message) => {
       buttonIn(popup, /^batal$/i)?.click();
@@ -288,7 +330,7 @@
     const save = await until(() => {
       const button = buttonIn(popup, /^simpan$/i);
       return button && !button.disabled ? button : null;
-    });
+    }, patience);
     if (!save || [...options].some(([name, box]) => box && box.checked !== wanted.has(name)))
       cancel(`alasan untuk #${itemId} gagal dipilih`);
 
@@ -323,13 +365,46 @@
     }
   });
 
+  // ---- Tab Yukinoshita: filter dari Discord, pindah halaman sendiri setelah semua item dinilai ----
+  const filterOf = (href) => {
+    const params = new URL(href).searchParams;
+    return `${(params.get("category") || "").trim().toLowerCase()}|${params.get("ordertype") || ""}`;
+  };
+  const stopBot = (reason) => call("stop", { sessionId, reason }).catch(() => {});
+  function updateBotAuto(cards) {
+    auto.style.display = skip.style.display = "none";
+    if (!state.active || submitting || leaving) return;
+    if (!cards.size) {
+      if (Date.now() - pageStarted > EMPTY_LIMIT) stopBot("selesai, tidak ada item lagi");
+      return;
+    }
+    const stable = cards.size === lastCount;
+    lastCount = cards.size;
+    if (!stable) return;
+    if (pending.length) {
+      notice = `menunggu ${pending.length} item di halaman ini dinilai`;
+      return;
+    }
+    const target = nextPageUrl();
+    if (!target) return;
+    leaving = true;
+    notice = "halaman ini selesai dinilai, pindah…";
+    wait(PAGE_PAUSE).then(() => (state.active ? location.assign(target) : (leaving = false)));
+  }
+
+  // Di mode belajar, kartu dikirim ulang begitu tandanya berubah.
+  const sentKey = (c) => (learning() ? `${c.itemId}:${c.markDetail}` : c.itemId);
+
   async function tick() {
-    if (busy || submitting || document.hidden) return;
+    if (workerJob) return;
+    // Tab Yukinoshita tetap jalan walau tertutup jendela lain.
+    if (busy || submitting || (document.hidden && !botTab)) return;
     if (location.pathname !== "/search") return show("");
     busy = true;
     try {
       state = await call("status");
       if (!state.sessionId) return show("");
+      botTab = Boolean(state.targetUrl) && (await call("whoami")).botSession === state.sessionId;
       if (state.sessionId !== sessionId) {
         sessionId = state.sessionId;
         sent = new Set();
@@ -337,31 +412,51 @@
         rejected.clear();
         notice = "";
       }
+      // Sesi kategori dari Discord selesai: notif tetap tampil sampai ditutup, saran tetap bisa disetujui.
+      const finished =
+        state.targetUrl && !state.active && localStorage.getItem(DISMISS_KEY) !== state.sessionId
+          ? `✅ Skim ${state.targetCategory} selesai: ${state.judged} item dinilai (${state.message}). Cek di riwayat.`
+          : "";
+      dismiss.style.display = finished ? "inline-block" : "none";
+      if (botTab && state.active && filterOf(location.href) !== filterOf(state.targetUrl)) {
+        await stopBot("filter tab Yukinoshita diubah, skim dihentikan");
+        return show("Filter tab ini diubah, jadi skim Yukinoshita dihentikan.");
+      }
       if (!supported()) {
         render(new Map());
-        return show("Yukinoshita: buka filter Scale Figure atau Prize Figure dulu");
+        return show(finished || `Yukinoshita: buka filter ${learning() ? "kategori" : "kategori yang didukung"} dulu`);
       }
       const cards = readCards();
-      if (state.active) {
-        const fresh = [...cards.values()].map((c) => c.data).filter((c) => !sent.has(c.itemId)).slice(0, 100);
+      if (state.active && (botTab || !state.targetUrl)) {
+        const fresh = [...cards.values()].map((c) => c.data).filter((c) => !sent.has(sentKey(c))).slice(0, 100);
         if (fresh.length) {
           state = await call("items", { items: fresh });
-          fresh.forEach((c) => sent.add(c.itemId));
+          fresh.forEach((c) => sent.add(sentKey(c)));
         }
       }
-      if (state.mode === "saran") {
-        const ids = [...cards.values()].filter((c) => !c.data.marked).map((c) => c.data.itemId).slice(0, 200);
-        suggestions = ids.length ? (await call("suggestions", { ids })).suggestions : {};
-      } else {
-        suggestions = {}; // Mode bayangan: tebakan tidak boleh memengaruhi penilaianmu.
-      }
+      const ids = [...cards.values()].filter((c) => !c.data.marked).map((c) => c.data.itemId).slice(0, 200);
+      const reply = ids.length ? await call("suggestions", { ids }) : { suggestions: {}, pending: [] };
+      // Mode bayangan: tebakan tidak dikirim, supaya tidak memengaruhi penilaianmu.
+      suggestions = reply.suggestions || {};
+      pending = reply.pending || [];
       if (!submitting) {
         const current = readCards();
         render(current);
-        updateAuto(current);
+        if (botTab) updateBotAuto(current);
+        else if (!state.targetUrl) updateAuto(current);
+        else auto.style.display = skip.style.display = "none";
       }
+      const where = state.targetUrl
+        ? botTab
+          ? `[tab Yukinoshita: ${state.targetCategory}] `
+          : `[Yukinoshita sedang skim ${state.targetCategory} di jendela lain] `
+        : "";
+      if (finished) return show(finished);
       show(
-        `Yukinoshita: ${state.judged}/${state.accepted} dinilai, batas ${state.limit} (${state.message})` +
+        where +
+        (learning()
+          ? `Yukinoshita belajar: ${state.accepted} contoh baru, batas ${state.limit} (${state.message})`
+          : `Yukinoshita: ${state.judged}/${state.accepted} dinilai, batas ${state.limit} (${state.message})`) +
           (notice ? ` · ${notice}` : ""),
       );
     } catch (error) {
@@ -382,6 +477,46 @@
     resolve?.(mark);
   });
 
-  setInterval(tick, 3000);
-  tick();
+  // ---- Tab pekerja: menandai satu item yang kamu setujui dari riwayat ----
+  async function runWorker(job) {
+    const done = (ok, message, notFound = false) => {
+      notice = message;
+      show(`Tab pekerja #${job.itemId}: ${message}`);
+      return chrome.runtime
+        .sendMessage({ route: "workerDone", itemId: job.itemId, ok, message, notFound })
+        .catch(() => {});
+    };
+    show(`Tab pekerja: mencari #${job.itemId}…`);
+    const card = await until(() => readCards().get(job.itemId), 20000);
+    if (!card) return done(false, "tidak ketemu di hasil pencarian, semua kata kunci sudah dicoba", true);
+    if (card.data.marked) return done(true, `sudah punya tanda (${card.data.markStatus || "?"}), dilewati`);
+    card.root.scrollIntoView({ block: "center" });
+    const checked = job.status === "checked";
+    show(`Tab pekerja: menandai #${job.itemId} ${checked ? "Checked" : `Revision (${job.reasons.join(", ")})`}…`);
+    submitting = true;
+    try {
+      const result = checked ? await markChecked(job.itemId) : await markRevision(job.itemId, job.reasons, true);
+      await done(result === "ditandai", result === "ditandai" ? `ditandai ${checked ? "Checked" : "Revision"}` : "dilewati");
+    } catch (error) {
+      await done(false, error.message);
+    } finally {
+      submitting = false;
+    }
+  }
+
+  // Tahu lebih awal apakah ini tab Yukinoshita atau tab pekerja.
+  // Skim baru mulai setelah jelas, supaya tab pekerja tidak ikut mengirim hasil pencariannya.
+  call("whoami")
+    .then((reply) => {
+      botTab = Boolean(reply.botSession);
+      if (reply.workerJob && location.pathname === "/search") {
+        workerJob = reply.workerJob;
+        runWorker(workerJob);
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      setInterval(tick, 3000);
+      tick();
+    });
 })();
