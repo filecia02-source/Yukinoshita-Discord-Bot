@@ -1,8 +1,39 @@
-# Yukinoshita Discord Bot
+<p align="center"><img src="docs/0-hero.png" alt="Yukinoshita: Personal Image Manager untuk tim DB Image Kyou" width="100%"></p>
 
-Asisten AI untuk pekerjaan DB Image di Kyou. Fitur utamanya **Auto Skim**: menilai gambar utama
-figure dan merch di kyou.id dan menampilkan saran Checked / Revision langsung di halamannya. Di Discord,
-Yukinoshita juga membantu obrolan, riset, plan kerja, dan laporan harian. Memakai Claude Haiku 5.5, dengan Gemini sebagai cadangan.
+<h1 align="center">Yukinoshita</h1>
+
+<p align="center"><b>Auto Skim kyou.id, persetujuan dari riwayat, laporan D2D otomatis, dan asisten Discord<br>untuk pekerjaan DB Image di Kyou</b></p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Tests-99%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 99 passing">
+  <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
+  <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
+  <img src="https://img.shields.io/badge/Chrome%20Extension-MV3%20v0.9.0-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3 v0.9.0">
+  <img src="https://img.shields.io/badge/AI-Gemini%20%2B%20Claude%20Haiku-8E75B2?logo=googlegemini&logoColor=white" alt="AI Gemini + Claude Haiku">
+  <img src="https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows&logoColor=white" alt="Platform Windows">
+  <img src="https://img.shields.io/badge/License-MIT-blue" alt="License MIT">
+</p>
+
+<p align="center">
+  <a href="#auto-skim">Auto Skim</a> •
+  <a href="#cara-kerja-dan-hasil-uji">Hasil uji</a> •
+  <a href="#fitur-lain">Fitur lain</a> •
+  <a href="#struktur-folder">Struktur</a> •
+  <a href="#persiapan">Persiapan</a> •
+  <a href="#memasang-auto-skim">Memasang Auto Skim</a> •
+  <a href="#data--privasi">Privasi</a>
+</p>
+
+---
+
+**Yukinoshita** adalah asisten AI untuk pekerjaan DB Image di Kyou. Fitur utamanya **Auto Skim**: menilai
+gambar utama figure, Nendoroid, dan merch di kyou.id, lalu menampilkan saran Checked / Revision langsung di
+halamannya. Tidak ada yang ditandai sebelum kamu setujui. Di Discord, Yukinoshita juga membantu obrolan, riset,
+plan kerja, dan laporan D2D harian. Memakai Claude Haiku 5.5, dengan Gemini sebagai cadangan.
+
+> **Keamanan dan privasi:** repo ini tidak berisi token, API key, ID server, atau data kerja. Semuanya dibaca
+> dari file lokal yang dikecualikan Git (`.env`, `bot_config.json`, `data/`, `extension/config.local.json`).
+> Lihat [SECURITY.md](SECURITY.md).
 
 ## Auto Skim
 
