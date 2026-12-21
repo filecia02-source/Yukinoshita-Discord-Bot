@@ -6,14 +6,15 @@ Yukinoshita juga membantu obrolan, riset, plan kerja, dan laporan harian. Memaka
 
 ## Auto Skim
 
-![Mode saran: kartu oranye, hijau, dan abu-abu beserta panel Yukinoshita](docs/1-mode-saran.png)
+![Jendela Yukinoshita: kartu oranye, hijau, dan abu-abu beserta panel status sesi](docs/1-mode-saran.png)
 
+- **Jendela sendiri per kategori:** `/skim aksi:Mulai kategori:Keychain` membuka jendela kyou.id khusus
+  Yukinoshita yang pindah halaman sendiri. Kamu tetap skim kategori lain di tabmu.
 - **Saran di kartu:** oranye = Revision beserta alasannya, hijau = Checked, abu-abu = ragu, cek sendiri.
-- **Setujui sekaligus:** satu klik menandai semua saran Revision yang tercentang di halaman.
-- **Pindah halaman otomatis:** melewati halaman yang sudah beres, berhenti di halaman yang masih ada
-  item belum ditandai.
+- **Setujui di riwayat:** Setujui atau Tolak per item atau sekaligus, untuk Revision dan Checked. Tab pekerja
+  di belakang menandainya seperti kamu menekan tombolnya.
 - **Aman dari salah timpa:** item yang sudah punya tanda dilewati, dan proses berhenti kalau satu gagal.
-- **Riwayat dan laporan:** semua hasil bisa dicek lagi, disaring, dan diambil sebagai CSV.
+- **Laporan D2D otomatis:** jumlah Revision dan Checked masuk laporan jam 19:00.
 
 Penilaian berjalan otomatis, tetapi **tanda Revision dan Checked baru dikirim setelah disetujui** (Checked
 hanya lewat riwayat). Ragu tetap ditandai sendiri. Status: uji coba, hanya di PC Windows. Figure dan Nendoroid sudah
