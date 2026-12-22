@@ -27,6 +27,51 @@ def card(item_id: int = 1, **changes) -> dict:
     }
 
 
+class FigureLeniencyTests(unittest.TestCase):
+    """Keputusan pemilik dan hasil uji 22 Des 2026: kasus yang diserahkan ke manusia."""
+
+    def status(self, facts: skim.ImageFacts = skim.ImageFacts(), name: str = "Figure", **changes) -> str:
+        return skim.decide(skim.parse_item(card(name=name)), observation(**changes), facts).status
+
+    def test_single_photo(self) -> None:
+        paper = skim.ImageFacts(paper=True)
+        self.assertEqual(self.status(kolase="tidak"), "revision")
+        self.assertEqual(self.status(paper, kolase="tidak"), "ragu")
+        self.assertEqual(self.status(paper, kecil_1="lain", kecil_2="lain", figure=False), "ragu")
+        self.assertEqual(self.status(paper, kolase="tidak", placeholder=True), "revision")
+        self.assertEqual(self.status(name="Mini Bust PVC Figure Garuda", kolase="tidak", hitam_putih=True), "ragu")
+        self.assertEqual(self.status(name="Petite World Memories Mini Figure", kolase="tidak"), "ragu")
+        self.assertEqual(self.status(name="Robust Figure", kolase="tidak"), "revision")
+
+    def test_only_first_small_panel_is_unsure(self) -> None:
+        self.assertEqual(self.status(kecil_1="zoom", kecil_1_utuh=False), "ragu")
+        self.assertEqual(self.status(tempelan=True), "ragu")
+        self.assertEqual(self.status(kecil_1="zoom", kecil_2="zoom"), "revision")
+        self.assertEqual(self.status(kecil_1="zoom", siluet=True), "revision")
+        self.assertEqual(self.status(kecil_1="zoom", nama="tidak"), "revision")
+
+    def test_plain_paper_covers_every_edge(self) -> None:
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow tidak terpasang")
+
+        def photo(floor=(225, 95, 20), noise=0):
+            image = Image.new("RGB", (200, 200), (230, 100, 20))
+            image.paste(floor, (0, 140, 200, 200))
+            if noise:
+                for x in range(0, 200, 4):
+                    image.paste((230 - noise, 100 - noise, 20), (x, 0, x + 2, 200))
+            buffer = io.BytesIO()
+            image.save(buffer, "PNG")
+            return buffer.getvalue()
+
+        self.assertTrue(skim.is_plain_paper(photo()))
+        self.assertFalse(skim.is_plain_paper(photo(floor=(230, 230, 230))))
+        self.assertFalse(skim.is_plain_paper(photo(noise=30)))
+        self.assertFalse(skim.is_plain_paper(b"bukan gambar"))
+
+
 class DecideTests(unittest.TestCase):
     def verdict(self, count: int = 3, **changes) -> skim.Verdict:
         return skim.decide(skim.parse_item(card(imageCount=count)), observation(**changes))
@@ -34,16 +79,16 @@ class DecideTests(unittest.TestCase):
     def test_standard_collage_is_checked(self) -> None:
         self.assertEqual(self.verdict().status, "checked")
 
-    def test_swapped_front_and_back_is_revision(self) -> None:
+    def test_swapped_front_and_back_is_unsure(self) -> None:
         verdict = self.verdict(kecil_1="belakang", kecil_2="depan")
-        self.assertEqual((verdict.status, verdict.reasons), ("revision", (skim.BAD_MAIN,)))
+        self.assertEqual((verdict.status, verdict.reasons), ("ragu", ()))
 
     def test_side_or_other_full_body_pose_may_replace_back(self) -> None:
         self.assertEqual(self.verdict(kecil_2="samping").status, "checked")
         self.assertEqual(self.verdict(kecil_2="depan").status, "ragu")
 
     def test_small_panels_must_be_full_body(self) -> None:
-        self.assertEqual(self.verdict(kecil_1="zoom").reasons, (skim.BAD_MAIN,))
+        self.assertEqual(self.verdict(kecil_1="zoom").status, "ragu")
         self.assertEqual(self.verdict(kecil_2="zoom").reasons, (skim.BAD_MAIN,))
         self.assertEqual(self.verdict(kecil_2="lain").reasons, (skim.BAD_MAIN,))
 
@@ -59,11 +104,13 @@ class DecideTests(unittest.TestCase):
     def test_bars_and_pasted_images_are_revision(self) -> None:
         item = skim.parse_item(card())
         self.assertEqual(skim.decide(item, observation(), skim.ImageFacts(bars=True)).reasons, (skim.BAD_MAIN,))
-        self.assertEqual(self.verdict(tempelan=True).reasons, (skim.BAD_MAIN,))
+        self.assertEqual(self.verdict(tempelan=True).status, "ragu")
 
-    def test_cropped_small_panel_is_revision(self) -> None:
-        self.assertEqual(self.verdict(kecil_1_utuh=False).status, "revision")
-        self.assertEqual(self.verdict(kecil_2_utuh=False).status, "revision")
+    def test_cropped_second_panel_is_revision_first_is_unsure(self) -> None:
+        self.assertEqual(self.verdict(kecil_1_utuh=False).status, "ragu")
+        self.assertEqual(self.verdict(kecil_2="zoom", kecil_2_utuh=False).status, "revision")
+        # Terpotong tapi bukan zoom: jawaban AI bertentangan sendiri.
+        self.assertEqual(self.verdict(kecil_2_utuh=False).status, "ragu")
 
     def test_big_panel_without_zoom_is_left_to_human(self) -> None:
         self.assertEqual(self.verdict(besar_utuh=True).status, "ragu")
@@ -114,7 +161,10 @@ class DecideTests(unittest.TestCase):
         )
 
     def test_different_background_is_revision(self) -> None:
-        self.assertEqual(self.verdict(latar_sama=False).reasons, (skim.BAD_MAIN,))
+        # Hanya AI yang melihatnya beda: ragu. Kalau pengukuran warna sepakat: Revision.
+        self.assertEqual(self.verdict(latar_sama=False).status, "ragu")
+        measured = skim.decide(skim.parse_item(card()), observation(latar_sama=False), skim.ImageFacts(backdrop_differs=True))
+        self.assertEqual(measured.reasons, (skim.BAD_MAIN,))
 
     def test_black_bar_detection(self) -> None:
         try:
@@ -494,6 +544,12 @@ class MiniFigureTests(unittest.TestCase):
     def test_zoomed_panel_is_bad_main(self) -> None:
         self.assertEqual(self.verdict(besar="setengah_badan").reasons, (skim.BAD_MAIN,))
         self.assertEqual(self.verdict(kecil_1="wajah").reasons, (skim.BAD_MAIN,))
+        both = self.verdict(besar="setengah_badan", kecil_1="setengah_badan")
+        self.assertEqual(both.reasons, (skim.BAD_MAIN,))
+
+    def test_half_body_only_in_small_panels_is_unsure(self) -> None:
+        self.assertEqual(self.verdict(kecil_1="setengah_badan", kecil_2="setengah_badan").status, "ragu")
+        self.assertEqual(self.verdict(kecil_1="setengah_badan", pose_kembar=True).status, "revision")
 
     def test_single_photo_or_twin_pose_is_bad_main(self) -> None:
         self.assertEqual(self.verdict(kolase="tidak").reasons, (skim.BAD_MAIN,))
@@ -544,13 +600,9 @@ class MerchIntakeTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SearchUrlTests(unittest.TestCase):
-    def test_default_engine_per_category(self) -> None:
-        both = {"gemini": [], "haiku": []}
-        for name in ("Keychain", "Badge", "Japanese Manga", "Miscellaneous"):
-            self.assertEqual(skim.default_engine(name, both), "haiku")
-        for name in ("Prize Figure", "Nendoroid", ""):
-            self.assertEqual(skim.default_engine(name, both), "gemini")
-        self.assertEqual(skim.default_engine("Badge", {"gemini": []}), "gemini")
+    def test_default_engine_is_haiku(self) -> None:
+        self.assertEqual(skim.default_engine({"gemini": [], "haiku": []}), "haiku")
+        self.assertEqual(skim.default_engine({"gemini": []}), "gemini")
 
     def test_urls_and_default_stock(self) -> None:
         self.assertEqual(skim.default_stock("Badge"), "ready")

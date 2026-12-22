@@ -6,14 +6,22 @@ const tabsBar = $("tabs");
 const approveSelected = $("approveSelected");
 const pickAll = $("pickAll");
 const PAGE_SIZE = 24;
+const REFRESH_MS = 5000;
+const IDLE_MS = 1500; // jangan menggeser kartu saat kursor sedang bergerak
 
 let items = [];
 let visible = [];
 let jobs = {}; // status penandaan dari tab pekerja, per itemId
 let tab = "perlu";
 let page = 0;
+let snapshot = ""; // isi riwayat terakhir, supaya halaman hanya digambar ulang kalau ada yang berubah
+let lastInput = 0;
+let refreshing = false;
 const picked = new Set(); // item yang dipilih untuk disetujui bersama
 const dropped = new Map(); // itemId -> alasan yang kamu buang sebelum menyetujui
+const chosenReasons = new Map(); // itemId ragu -> alasan Revision yang kamu pilih sendiri
+// Nama alasan harus sama persis dengan jendela alasan di kyou.id.
+const REASONS = ["Bad Main Image", "Perlu Foto Fisik", "Image only 1", "Wrong Item Name"];
 
 const node = (tag, className, text) => {
   const element = document.createElement(tag);
@@ -29,6 +37,7 @@ const send = async (route, extra) => {
 
 // Saran Revision dan Checked sama-sama menunggu persetujuanmu. Ragu ditandai sendiri.
 const needsApproval = (i) => ["revision", "checked"].includes(i.status) && !i.mark && !i.dismissed;
+const needsDecision = (i) => i.status === "ragu" && !i.mark;
 const busy = (i) => ["menunggu", "proses"].includes(jobs[i.itemId]?.status);
 const reasonsFor = (i) => i.reasons.filter((r) => !dropped.get(i.itemId)?.has(r));
 const LABEL = { revision: "Revision", checked: "Checked", ragu: "Ragu" };
@@ -61,9 +70,11 @@ const TABS = [
   {
     key: "ragu",
     label: "Ragu",
-    match: (i) => i.status === "ragu",
-    title: "Yukinoshita tidak yakin",
-    text: "Alasannya ada di catatan kartu. Cek dan tandai sendiri di kyou.id.",
+    match: needsDecision,
+    title: "Yukinoshita tidak yakin, kamu yang memutuskan",
+    text:
+      "Cek gambarnya, lalu tekan Checked, atau pilih alasannya dan tekan Revision. Tab pekerja kyou.id yang menandainya. " +
+      "Yang sudah ditandai pindah dari sini.",
   },
   {
     key: "beda",
@@ -76,7 +87,7 @@ const TABS = [
     key: "saran",
     label: "Disetujui",
     match: (i) => i.mark && i.markSource === "saran",
-    title: "Saran yang ditandai lewat tombol Setujui",
+    title: "Yang ditandai lewat Yukinoshita, termasuk item ragu yang kamu putuskan",
     text: "Sudah tercatat di kyou.id atas namamu.",
   },
   {
@@ -86,7 +97,7 @@ const TABS = [
     title: "Saran Revision yang kamu tolak",
     text: "Tidak ditandai apa pun. Tekan Batalkan kalau berubah pikiran.",
   },
-  { key: "semua", label: "Semua", match: () => true, title: "Semua item yang pernah dinilai", text: "Terbaru di atas." },
+  { key: "semua", label: "Semua", match: () => true, title: "Semua item yang pernah dinilai", text: "Terbaru di atas. Yang masuk selagi halaman terbuka ada di urutan akhir." },
 ];
 const currentTab = () => TABS.find((t) => t.key === tab) || TABS[0];
 
@@ -111,14 +122,27 @@ const iconLink = (svg, href, title) => {
 async function approve(chosen) {
   const ready = chosen.filter((i) => needsApproval(i) && !busy(i) && (i.status === "checked" || reasonsFor(i).length));
   if (!ready.length) return;
+  const sent = await submit(ready.map((i) => ({ item: i, mark: i.status, reasons: i.status === "revision" ? reasonsFor(i) : [] })));
+  if (sent) ready.forEach((i) => picked.delete(i.itemId));
+}
+
+// Item ragu: tandanya kamu pilih sendiri, tab pekerja hanya menekannya.
+function decide(i, mark) {
+  const reasons = mark === "revision" ? [...(chosenReasons.get(i.itemId) || [])] : [];
+  if (!needsDecision(i) || busy(i) || (mark === "revision" && !reasons.length)) return;
+  return submit([{ item: i, mark, reasons }]);
+}
+
+async function submit(marks) {
   try {
     await send("approve", {
-      items: ready.map((i) => ({ itemId: i.itemId, name: i.name, mark: i.status, reasons: i.status === "revision" ? reasonsFor(i) : [] })),
+      items: marks.map(({ item, mark, reasons }) => ({ itemId: item.itemId, name: item.name, mark, reasons })),
     });
-    ready.forEach((i) => picked.delete(i.itemId));
     await refreshJobs();
+    return true;
   } catch (error) {
-    count.textContent = `Gagal menyetujui: ${error.message}`;
+    count.textContent = `Gagal mengirim: ${error.message}`;
+    return false;
   }
 }
 
@@ -126,6 +150,7 @@ async function dismiss(item, value) {
   try {
     await send("dismiss", { body: { itemId: item.itemId, dismissed: value } });
     item.dismissed = value;
+    snapshot = "";
     picked.delete(item.itemId);
     render();
   } catch (error) {
@@ -135,6 +160,22 @@ async function dismiss(item, value) {
 
 function reasonChips(i) {
   const box = node("div", "reasons");
+  if (needsDecision(i) && !busy(i)) {
+    const chosen = chosenReasons.get(i.itemId) || new Set();
+    for (const reason of REASONS) {
+      const button = node("button", chosen.has(reason) ? "choice on" : "choice", reason);
+      button.type = "button";
+      button.title = "Alasan untuk Revision";
+      button.setAttribute("aria-pressed", String(chosen.has(reason)));
+      button.addEventListener("click", () => {
+        chosen.has(reason) ? chosen.delete(reason) : chosen.add(reason);
+        chosenReasons.set(i.itemId, chosen);
+        render();
+      });
+      box.append(button);
+    }
+    return box;
+  }
   if (!needsApproval(i) || busy(i)) {
     i.reasons.forEach((r) => box.append(node("span", "chip reason", r)));
     return box;
@@ -161,6 +202,20 @@ function actions(i) {
     iconLink(ICON.image, i.imageUrl.replace("/thumbnail/", "/"), "Lihat gambar penuh"),
     iconLink(ICON.open, i.url, "Buka halaman item"),
   );
+  if (needsDecision(i)) {
+    const good = node("button", "icon approve checked", "✓ Checked");
+    good.type = "button";
+    good.title = "Tandai Checked di kyou.id";
+    good.disabled = busy(i);
+    good.addEventListener("click", () => decide(i, "checked"));
+    const bad = node("button", "icon approve", "⚠ Revision");
+    bad.type = "button";
+    bad.disabled = busy(i) || !chosenReasons.get(i.itemId)?.size;
+    bad.title = bad.disabled ? "Pilih alasannya dulu" : "Tandai Revision di kyou.id dengan alasan yang menyala";
+    bad.addEventListener("click", () => decide(i, "revision"));
+    bar.append(good, bad);
+    return bar;
+  }
   if (i.dismissed) {
     const undo = node("button", "icon double", "Batalkan tolak");
     undo.type = "button";
@@ -219,7 +274,7 @@ function card(i) {
   const mine = node("div", "mine");
   const when = i.judgedAt.slice(0, 16).replace("T", " ");
   if (i.mark) {
-    mine.append("Tandamu: ", node("b", "", LABEL[i.mark] || i.mark), i.markSource === "saran" ? " (lewat Setujui)" : "");
+    mine.append("Tandamu: ", node("b", "", LABEL[i.mark] || i.mark), i.markSource === "saran" ? " (lewat Yukinoshita)" : "");
   } else {
     mine.append(i.dismissed ? "Saran ditolak" : "Belum ditandai di kyou.id");
   }
@@ -281,9 +336,43 @@ function render() {
     list.append(node("p", "empty", items.length ? "Tidak ada item di sini." : "Belum ada item yang dinilai."));
 }
 
+// Item baru ditaruh di belakang urutan yang sudah tampil, supaya kartu yang mau diklik tidak bergeser.
+function mergeItems(fresh) {
+  const incoming = new Map(fresh.map((i) => [i.itemId, i]));
+  const kept = items.filter((i) => incoming.has(i.itemId)).map((i) => incoming.get(i.itemId));
+  const known = new Set(kept.map((i) => i.itemId));
+  return [...kept, ...fresh.filter((i) => !known.has(i.itemId))];
+}
+
+function accept(fresh) {
+  const text = JSON.stringify(fresh);
+  if (text === snapshot) return false;
+  snapshot = text;
+  items = mergeItems(fresh);
+  return true;
+}
+
+// Saran baru muncul sendiri selama halaman terbuka, tanpa F5.
+async function autoRefresh() {
+  if (refreshing || document.hidden || Date.now() - lastInput < IDLE_MS) return;
+  refreshing = true;
+  try {
+    const fresh = (await send("history")).items;
+    // Kursor bisa mulai bergerak selagi menunggu jawaban. Coba lagi di giliran berikutnya.
+    if (Date.now() - lastInput >= IDLE_MS && accept(fresh)) render();
+    $("live").textContent = "● Diperbarui otomatis";
+    $("live").className = "live";
+  } catch {
+    $("live").textContent = "● Terputus dari Yukinoshita, mencoba lagi";
+    $("live").className = "live off";
+  } finally {
+    refreshing = false;
+  }
+}
+
 async function load() {
   try {
-    items = (await send("history")).items;
+    accept((await send("history")).items);
     render();
   } catch (error) {
     count.textContent = "";
@@ -334,3 +423,7 @@ load().then(refreshJobs);
 setInterval(() => {
   if (Object.values(jobs).some((j) => ["menunggu", "proses"].includes(j.status))) refreshJobs();
 }, 2000);
+for (const type of ["pointermove", "pointerdown", "wheel", "keydown"])
+  addEventListener(type, () => (lastInput = Date.now()), { passive: true });
+setInterval(autoRefresh, REFRESH_MS);
+document.addEventListener("visibilitychange", autoRefresh);

@@ -3387,7 +3387,7 @@ class YukinoshitaBot(discord.Client):
         try:
             store = skim_agent.SkimStore(SKIM_DB_FILE)
             engines = {
-                # Bawaan per kategori ada di skim_agent.default_engine.
+                # Bawaannya ada di skim_agent.default_engine.
                 "gemini": [
                     (index, client, model)
                     for model in skim_agent.skim_models()
@@ -6649,7 +6649,7 @@ async def slash_build(
     stok="Kosong: merch Ready Stock, figure semua stok",
     batas="Jumlah item maksimal per sesi (default 100)",
     mode="Saran: tebakan terlihat. Bayangan: tebakan disembunyikan. Belajar: catat tandamu saja",
-    mesin="Kosong: Claude Haiku untuk merch, Gemini untuk figure dan Nendoroid",
+    mesin="AI yang menilai gambar (kosong: Claude Haiku)",
     termasuk_lama="Nilai juga item yang sudah punya tanda di kyou.id",
 )
 @app_commands.choices(
@@ -6700,7 +6700,7 @@ async def slash_skim(
         chosen = mode.value if mode else "saran"
         judge = bot.skim_judge
         category = kategori.value if kategori else ""
-        engine = mesin.value if mesin else skim_agent.default_engine(category, judge.engines)
+        engine = mesin.value if mesin else skim_agent.default_engine(judge.engines)
         if engine not in judge.engines:
             await interaction.response.send_message(
                 f"{skim_agent.ENGINE_LABELS[engine]} belum diatur di `.env`.", ephemeral=True

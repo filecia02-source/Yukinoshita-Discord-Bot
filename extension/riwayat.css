@@ -83,6 +83,17 @@ h1 { font-size: 20px; margin: 0; }
 .actions .double { grid-column: span 2; }
 a.name { color: var(--text); text-decoration: none; }
 a.name:hover { text-decoration: underline; }
-.actions { grid-template-columns: 36px 36px 1fr 1fr; }
+.actions { grid-template-columns: 1fr 1fr; }
+.reasons .choice { padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: #2a2a33; color: var(--soft); font: inherit; font-size: 12px; cursor: pointer; }
+.reasons .choice.on { background: #3a2417; border-color: var(--orange); color: #ffb48f; }
 .actions button.icon { white-space: nowrap; font-size: 13px; padding: 0 6px; }
 .actions .approve.checked { background: var(--green); border-color: var(--green); }
+
+.live {
+  float: right;
+  color: #4ade80;
+  font-size: 12px;
+}
+.live.off {
+  color: #fb923c;
+}

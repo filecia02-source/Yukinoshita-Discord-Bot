@@ -5,7 +5,7 @@
 <p align="center"><b>Asisten yang menilai gambar produk di kyou.id, memberi saran Checked atau Revision,<br>dan menandainya setelah kamu setujui</b></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-108%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 108 passing">
+  <img src="https://img.shields.io/badge/Tests-112%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 112 passing">
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
   <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
   <img src="https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3">
@@ -49,7 +49,11 @@ bisa bekerja di tabmu.
 ### 2. Setujui atau tolak di riwayat
 
 Semua saran terkumpul di satu halaman. Alasan Revision yang tidak cocok bisa dibuang dulu, dan beberapa item bisa
-disetujui sekaligus. Setelah disetujui, tab pekerja di belakang menandainya di kyou.id.
+disetujui sekaligus. Setelah disetujui, tab pekerja di belakang menandainya di kyou.id. Daftarnya diperbarui sendiri
+selama sesi berjalan.
+
+Item yang **ragu** punya tab sendiri. Setelah dicek, klik **Checked** atau **Revision** di sana dan Yukinoshita yang
+menandainya.
 
 ![Halaman riwayat dengan daftar saran yang menunggu persetujuan](docs/2-riwayat.png)
 
@@ -84,13 +88,15 @@ Dibandingkan dengan tanda yang dibuat staf di kyou.id, Desember 2026, dengan mes
 | Miscellaneous | Claude Haiku | 41 | 29 dari 29 | 12 dari 12 | 0 |
 | Plush | Claude Haiku | 16 | 2 dari 3 | 12 dari 12 | 1 |
 | Acrylic Stand | Claude Haiku | 13 | 9 dari 9 | 2 dari 2 | 2 |
-| Figure | Gemini | 116 | 23 dari 23 | 48 dari 64 | 29 |
+| Prize / Scale Figure | Claude Haiku | 207 | 34 dari 35 | 95 dari 104 | 68 |
+| Nendoroid / Mini Figure | Claude Haiku | 8 | 2 dari 2 | 1 dari 1 | 5 |
 
-- Angka Keychain dan Badge dihitung ulang pada item yang juga dipakai memperbaiki aturan, dan sebagian item Figure
-  juga pernah dipakai begitu. Hasil di item baru bisa sedikit lebih rendah.
+- Angka Keychain, Badge, Figure, dan Nendoroid dihitung ulang pada item yang juga dipakai memperbaiki aturan. Hasil di
+  item baru bisa lebih rendah.
+- Sekitar sepertiga Figure dinilai ragu. Itu sengaja: item yang sering salah dilihat AI diserahkan ke staf.
 - Tiga tanda Badge dikoreksi staf setelah dicek ulang.
 - Ke-82 Revision di Japanese Manga adalah item yang gambarnya cuma satu, jadi penilaian fotonya baru teruji di 11 item.
-- Contoh Plush dan Acrylic Stand masih sedikit. Nendoroid baru diuji dengan 5 gambar bagus, semuanya dinilai Checked.
+- Contoh Plush dan Acrylic Stand masih sedikit. Nendoroid baru 8 item.
 - **Wrong Item Name** diuji dengan nama yang sengaja ditukar: ketahuan 18 dari 20 jilid manga dan 15 dari 16 merch.
   Dari 40 nama yang benar, 1 keliru dianggap salah.
 
@@ -111,7 +117,7 @@ Opsi tambahan untuk `aksi:Mulai`:
 - `mode:Saran` (bawaan) menampilkan saran di kartu.
 - `mode:Bayangan` menguji akurasi: saran disembunyikan, kamu menandai dan pindah halaman seperti biasa.
 - `mode:Belajar kategori baru` mencatat gambar dan tanda yang sudah ada, tanpa menilai.
-- `mesin:` mengganti AI. Kalau kosong, merch dan manga memakai Claude Haiku, sedangkan figure dan Nendoroid memakai Gemini.
+- `mesin:` mengganti AI. Kalau kosong, semua kategori memakai Claude Haiku. Pilihan lainnya Gemini.
 - `batas:` jumlah item maksimal per sesi, bawaannya 100.
 
 Jangan minimize jendela Yukinoshita dan tab pekerja, karena Chrome memperlambat tab yang tidak terlihat.

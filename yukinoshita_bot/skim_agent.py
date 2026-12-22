@@ -50,7 +50,7 @@ BATCH_WAIT_SECONDS = 60.0
 # Di mode saran pemilik akun menunggu hasilnya, jadi lebih cepat dikirim.
 SUGGEST_WAIT_SECONDS = 10.0
 # Naikkan setiap aturan berubah, supaya laporan tidak mencampur hasil aturan lama.
-RULES_VERSION = 8
+RULES_VERSION = 9
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 MIN_CONFIDENCE = 0.6
 # Kategori kyou.id -> jenis aturan. Mini figure memakai pengamatan figure, merch punya aturan sendiri.
@@ -191,6 +191,8 @@ class ImageFacts:
     # Merch: "studio" (oranye terang rata), "rata" (oranye kemerahan tapi polos rata),
     # "redup" (oranye kemerahan/gelap bertekstur), "bukan", "" = tidak diukur
     orange: str = ""
+    # Seluruh tepi foto kertas oranye polos, termasuk lantainya (dipakai untuk foto kotak figure).
+    paper: bool = False
 
 
 class QuotaExhausted(Exception):
@@ -226,11 +228,10 @@ def default_stock(category: str) -> str:
     return "ready" if category_kind(category) == "merch" else "semua"
 
 
-def default_engine(category: str, available: Iterable[str]) -> str:
-    """Haiku untuk merch, Gemini untuk figure dan mini, sesuai hasil uji. Kalau belum diatur, pakai yang ada."""
+def default_engine(available: Iterable[str]) -> str:
+    """Haiku untuk semua kategori (pilihan pemilik). Kalau belum diatur, pakai yang ada."""
     engines = list(available)
-    preferred = "haiku" if category_kind(category) == "merch" else "gemini"
-    return preferred if preferred in engines else engines[0]
+    return "haiku" if "haiku" in engines else engines[0]
 
 
 def category_kind(raw: str) -> Optional[str]:
@@ -425,20 +426,31 @@ def decide_mini(
         if seen.pose_kembar:
             problems.append("ada dua panel dengan pose sama")
 
-    if seen.keyakinan < MIN_CONFIDENCE:
+    # Haiku sering mengira badan Nendoroid di panel kecil terpotong setengah, padahal utuh.
+    mild = bool(problems) and all(p.startswith("kecil") and "setengah badan" in p for p in problems)
+    if seen.keyakinan < MIN_CONFIDENCE or mild:
         unsure = True
-        notes.append(f"keyakinan rendah ({seen.keyakinan:.2f})")
-        notes.extend(problems)
-    else:
-        if problems and BAD_MAIN not in reasons:
-            reasons.append(BAD_MAIN)
-        notes.extend(problems)
-        if seen.nama == "tidak":
-            reasons.append(WRONG_NAME)
-            notes.append("nama tidak cocok")
+        if seen.keyakinan < MIN_CONFIDENCE:
+            notes.append(f"keyakinan rendah ({seen.keyakinan:.2f})")
+    elif problems and BAD_MAIN not in reasons:
+        reasons.append(BAD_MAIN)
+    notes.extend(problems)
+    if seen.keyakinan >= MIN_CONFIDENCE and seen.nama == "tidak":
+        reasons.append(WRONG_NAME)
+        notes.append("nama tidak cocok")
     if seen.catatan.strip():
         notes.append(seen.catatan.strip()[:200])
     return _finish(reasons, notes, unsure)
+
+
+# Bust, patung, dan figure yang menyatu dengan koper atau diorama.
+SINGLE_PHOTO_NAMES = re.compile(r"\b(bust|statue|diorama|petite world)\b", re.IGNORECASE)
+MILD_PROBLEMS = {
+    "kecil pertama zoom",
+    "kecil pertama belakang",
+    "kecil pertama terpotong, harusnya full body",
+    "ada gambar tempelan",
+}
 
 
 def decide_figure(
@@ -470,10 +482,20 @@ def decide_figure(
             )
             if found
         ]
-        if not seen.figure:
+        if facts.paper:
+            # Satu latar oranye di semua tepi pasti bukan kolase. Kotak di kertas studio boleh Checked,
+            # tapi kain yang halus mirip kertas, jadi pemilik yang memutuskan.
+            unsure = True
+            notes.append("foto tunggal di kertas oranye polos, boleh Checked kalau ini foto kotak")
+        elif not seen.figure:
             # Standar kolase hanya untuk figure, jadi serahkan ke manusia.
             unsure = True
             notes.append("bukan figure")
+        elif seen.kolase == "tidak" and SINGLE_PHOTO_NAMES.search(item.name):
+            # Barang seperti ini sering tidak punya foto lain untuk kolase.
+            unsure = True
+            notes.append("patung atau set, cek apakah ada gambar lain")
+            problems = [p for p in problems if p != "hitam putih"]
         elif seen.kolase == "tidak":
             problems.append("bukan kolase")
         elif seen.kolase == "ragu":
@@ -515,18 +537,27 @@ def decide_figure(
                 unsure = True
                 notes.append("panel besar tidak zoom")
 
-        if not confident:
+        # Masalah yang sering salah dilihat AI: stafnya lebih sering menandai Checked, jadi serahkan ke manusia.
+        mild_set = set(MILD_PROBLEMS)
+        if seen.kecil_2 != "zoom":
+            # Disebut terpotong tapi panelnya bukan zoom: jawaban AI bertentangan sendiri.
+            mild_set.add("kecil kedua terpotong, harusnya full body")
+        if not facts.backdrop_differs:
+            # Hanya AI yang melihat latarnya beda, pengukuran warna tidak.
+            mild_set.add("latar panel berbeda")
+        mild = bool(problems) and mild_set.issuperset(problems)
+        if not confident or mild:
             unsure = True
-            notes.append(f"keyakinan rendah ({seen.keyakinan:.2f})")
+            if not confident:
+                notes.append(f"keyakinan rendah ({seen.keyakinan:.2f})")
             notes.extend(problems)
-        else:
-            if problems:
-                if BAD_MAIN not in reasons:
-                    reasons.append(BAD_MAIN)
-                notes.extend(problems)
-            if seen.nama == "tidak":
-                reasons.append(WRONG_NAME)
-                notes.append("nama tidak cocok")
+        elif problems:
+            if BAD_MAIN not in reasons:
+                reasons.append(BAD_MAIN)
+            notes.extend(problems)
+        if confident and seen.nama == "tidak":
+            reasons.append(WRONG_NAME)
+            notes.append("nama tidak cocok")
         if seen.catatan.strip():
             notes.append(seen.catatan.strip()[:200])
 
@@ -552,6 +583,31 @@ def has_black_bars(data: bytes) -> bool:
     return (black((0, 0, 100, 3)) and black((0, 97, 100, 100))) or (
         black((0, 0, 3, 100)) and black((97, 0, 100, 100))
     )
+
+
+def is_plain_paper(data: bytes) -> bool:
+    """Seluruh tepi foto kertas oranye polos. Kain bertekstur, meja, dan lantai putih tidak lolos."""
+    try:
+        from PIL import Image, ImageStat
+
+        with Image.open(io.BytesIO(data)) as source:
+            image = source.convert("RGB").resize((200, 200))
+    except Exception:
+        return False
+    gray = image.convert("L")
+    hues, textures, orange, cells = [], [], 0, 0
+    for x in range(0, 200, 20):
+        for y in range(0, 200, 20):
+            if 0 < x < 180 and 0 < y < 180:
+                continue
+            box = (x, y, x + 20, y + 20)
+            hue, saturation, value = colorsys.rgb_to_hsv(*(c / 255 for c in ImageStat.Stat(image.crop(box)).mean))
+            hues.append(hue * 360)
+            textures.append(ImageStat.Stat(gray.crop(box)).stddev[0])
+            orange += 8 <= hue * 360 <= 40 and saturation > 0.6 and value > 0.6
+            cells += 1
+    smooth = sorted(textures)[cells // 2] <= 2.7
+    return orange >= cells * 0.95 and smooth and max(hues) - min(hues) <= 6
 
 
 def measure_orange(data: bytes) -> str:
@@ -1067,7 +1123,9 @@ class ImageJudge:
                                 has_black_bars(data), orange=measure_orange(data)
                             )
                             return parts
-                        self.facts[item.item_id] = ImageFacts(has_black_bars(data), *measure_backdrop(data))
+                        self.facts[item.item_id] = ImageFacts(
+                            has_black_bars(data), *measure_backdrop(data), paper=is_plain_paper(data)
+                        )
                         layout = divider_layout(data)
                         self._layouts[item.item_id] = layout
                         panels = None if layout == "atas_besar" else enlarge_small_panels(data)
