@@ -56,6 +56,7 @@ Pengguna ini pemilik datanya, jadi boleh dibagikan kepadanya, termasuk di server
 - Screening = item yang ditandai Revision. Skim Image = item yang ditandai Checked. Ini istilah laporan D2D.
 - "Tanda" = keputusan pengguna di kyou.id. "Saran" = penilaian Yukinoshita yang belum tentu disetujui.
 - Progress, target, pace, dan KPI hari ini: pakai [KPI IMAGE REVIEW], angka resmi dari team.kyou.id. Sebutkan jam datanya kalau ada tanda ⚠️.
+- KPI hari lain, minggu ini, atau bulan ini: pakai [RIWAYAT KPI]. Hari yang tidak ada di situ berarti tidak tercatat, bukan nol.
 - Angka KPI dan hitungan D2D boleh berbeda: KPI menghitung semua tanda hari ini, D2D menghitung sejak laporan terakhir dan hanya yang tercatat extension.
 - Ragu = Yukinoshita tidak yakin dan pengguna yang memutuskan.
 - Alasan Revision: {', '.join(REASONS)}.
@@ -208,6 +209,7 @@ def _matching(rows: list[dict], prompt: str, now: datetime) -> str:
 def build(store: SkimStore, prompt: str, now: datetime) -> str:
     rows = _rows(store)
     kpi = f"[KPI IMAGE REVIEW]\n{dashboard.summary(store, now).replace('**', '')}\n\n"
+    kpi += f"[RIWAYAT KPI]\n{dashboard.history(store, now).replace('**', '')}\n\n"
     if not rows:
         return kpi + "[DATA SKIM]\nBelum ada item yang dinilai atau ditandai."
     marked = [r for r in rows if r["mark"]]

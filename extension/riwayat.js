@@ -4,8 +4,10 @@ const count = $("count");
 const search = $("search");
 const tabsBar = $("tabs");
 const approveSelected = $("approveSelected");
+const rejectSelected = $("rejectSelected");
 const pickAll = $("pickAll");
 const PAGE_SIZE = 24;
+const SEND_LIMIT = 200; // batas background.js per kiriman
 const REFRESH_MS = 5000;
 const IDLE_MS = 1500; // jangan menggeser kartu saat kursor sedang bergerak
 
@@ -135,9 +137,8 @@ function decide(i, mark) {
 
 async function submit(marks) {
   try {
-    await send("approve", {
-      items: marks.map(({ item, mark, reasons }) => ({ itemId: item.itemId, name: item.name, mark, reasons })),
-    });
+    const queue = marks.map(({ item, mark, reasons }) => ({ itemId: item.itemId, name: item.name, mark, reasons }));
+    for (let n = 0; n < queue.length; n += SEND_LIMIT) await send("approve", { items: queue.slice(n, n + SEND_LIMIT) });
     await refreshJobs();
     return true;
   } catch (error) {
@@ -292,7 +293,7 @@ function card(i) {
 function renderTabs() {
   tabsBar.replaceChildren(
     ...TABS.map((t) => {
-      const button = node("button", "", `${t.label} (${items.filter(t.match).length})`);
+      const button = node("button", "", `${t.label} (${items.filter((i) => t.match(i) && passes(i)).length})`);
       button.type = "button";
       button.setAttribute("role", "tab");
       button.setAttribute("aria-selected", String(t.key === tab));
@@ -306,10 +307,39 @@ function renderTabs() {
   );
 }
 
+// Saringan berlaku di semua tab. Tanggal = kapan item dinilai.
+const FILTERS = [
+  { el: $("fCategory"), all: "Semua kategori", values: (i) => [i.category || "Tanpa kategori"] },
+  { el: $("fDay"), all: "Semua tanggal", values: (i) => [i.judgedAt.slice(0, 10)], newestFirst: true },
+  { el: $("fReason"), all: "Semua alasan", values: (i) => i.reasons },
+];
+const passes = (i) => FILTERS.every((f) => !f.el.value || f.values(i).includes(f.el.value));
+
+function renderFilters() {
+  for (const f of FILTERS) {
+    const values = [...new Set(items.flatMap(f.values))].sort();
+    if (f.newestFirst) values.reverse();
+    const key = values.join("|");
+    // Pilihan yang sedang terbuka tidak dibangun ulang kalau isinya sama.
+    if (f.key !== key) {
+      const chosen = f.el.value;
+      f.el.replaceChildren(new Option(f.all, ""), ...values.map((v) => new Option(v, v)));
+      f.el.value = values.includes(chosen) ? chosen : "";
+      f.key = key;
+    }
+    f.el.classList.toggle("on", Boolean(f.el.value));
+  }
+  $("fClear").style.display = FILTERS.some((f) => f.el.value) ? "" : "none";
+}
+
+// Hanya yang dipilih DAN terlihat di saringan sekarang, supaya tidak ada yang ikut tanpa kelihatan.
+const chosenItems = () => visible.filter((i) => picked.has(i.itemId) && needsApproval(i) && !busy(i));
+
 function render() {
+  renderFilters();
   const query = search.value.trim().toLowerCase();
   const current = currentTab();
-  visible = items.filter((i) => current.match(i) && (!query || `${i.itemId} ${i.name}`.toLowerCase().includes(query)));
+  visible = items.filter((i) => current.match(i) && passes(i) && (!query || `${i.itemId} ${i.name}`.toLowerCase().includes(query)));
   const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   page = Math.min(page, pages - 1);
   const shown = visible.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -326,10 +356,13 @@ function render() {
   const approving = tab === "perlu";
   $("pickAllWrap").style.display = approving ? "" : "none";
   pickAll.checked = selectable.length > 0 && selectable.every((i) => picked.has(i.itemId));
-  const chosen = items.filter((i) => picked.has(i.itemId) && needsApproval(i) && !busy(i));
+  const chosen = chosenItems();
   approveSelected.style.display = approving ? "" : "none";
   approveSelected.disabled = !chosen.length;
   approveSelected.textContent = `Setujui yang dipilih (${chosen.length})`;
+  rejectSelected.style.display = approving ? "" : "none";
+  rejectSelected.disabled = !chosen.length;
+  rejectSelected.textContent = `Tolak yang dipilih (${chosen.length})`;
 
   list.replaceChildren(...shown.map(card));
   if (!shown.length)
@@ -412,7 +445,21 @@ pickAll.addEventListener("change", () => {
   shown.forEach((i) => (pickAll.checked ? picked.add(i.itemId) : picked.delete(i.itemId)));
   render();
 });
-approveSelected.addEventListener("click", () => approve(items.filter((i) => picked.has(i.itemId))));
+approveSelected.addEventListener("click", () => approve(chosenItems()));
+rejectSelected.addEventListener("click", async () => {
+  rejectSelected.disabled = true;
+  for (const item of chosenItems()) await dismiss(item, true);
+});
+for (const f of FILTERS)
+  f.el.addEventListener("change", () => {
+    page = 0;
+    render();
+  });
+$("fClear").addEventListener("click", () => {
+  for (const f of FILTERS) f.el.value = "";
+  page = 0;
+  render();
+});
 $("copy").addEventListener("click", async () => {
   await navigator.clipboard.writeText(visible.map((i) => i.itemId).join("\n"));
   count.textContent = `${visible.length} item ID disalin`;

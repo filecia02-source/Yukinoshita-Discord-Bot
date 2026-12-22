@@ -3,7 +3,9 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
+from yukinoshita_bot import bot as bot_module
 from yukinoshita_bot import dashboard, work_data
 from yukinoshita_bot import skim_agent as skim
 
@@ -96,6 +98,72 @@ class DashboardTests(unittest.TestCase):
         for text in ("progress screening gimana", "progress sudah berapa banyak", "kpi screening"):
             self.assertTrue(work_data.is_data_question(text), text)
         self.assertFalse(work_data.is_data_question("screening 69 item 1 jam selesai"))
+
+    def page(self, marked=576, target=721, pace=268, needed=37) -> str:
+        return (PAGE.replace("576 · target ±721", f"{marked} · target ±{target}")
+                .replace("\n268\n", f"\n{pace}\n").replace("±37 barang", f"±{needed} barang"))
+
+    def remind(self, now=NOW) -> str:
+        text, marks = dashboard.due_reminder(self.store, now)
+        for key, value in marks.items():
+            self.store.set_meta(key, value)
+        return text
+
+    def test_pace_reminder_repeats_after_two_hours(self) -> None:
+        start = NOW.replace(hour=11)
+        dashboard.save(self.store, self.page(pace=20), 0, start)
+        self.assertIn("Pace Screening 20", self.remind(start))
+        for minutes, expected in ((60, False), (121, True)):
+            later = start + timedelta(minutes=minutes)
+            dashboard.save(self.store, self.page(pace=20), 0, later)
+            self.assertEqual("Pace" in self.remind(later), expected, minutes)
+
+    def test_arrival_reminder_only_when_new_or_growing(self) -> None:
+        dashboard.save(self.store, PAGE, 0, NOW)
+        text = self.remind()
+        self.assertIn("158 barang", text)
+        self.assertNotIn("Pace", text)
+        self.assertEqual(self.remind(), "")
+        dashboard.save(self.store, PAGE.replace("158 barang", "200 barang"), 0, NOW)
+        self.assertIn("200 barang", self.remind())
+
+    def test_no_reminder_when_stale_off_or_after_hours(self) -> None:
+        dashboard.save(self.store, PAGE, 1900, NOW)
+        self.assertEqual(self.remind(), "")
+        dashboard.save(self.store, PAGE, 600, NOW)
+        self.assertIn("jam 15:45", dashboard.due_reminder(self.store, NOW)[0])
+        night = NOW.replace(hour=20)
+        dashboard.save(self.store, PAGE, 0, night)
+        self.assertEqual(self.remind(night), "")
+        dashboard.save(self.store, PAGE, 0, NOW)
+        self.store.set_meta(dashboard.REMINDERS_KEY, "mati")
+        self.assertEqual(self.remind(), "")
+
+    def test_reminder_goes_only_to_work_channel(self) -> None:
+        def channel(name, allowed=True):
+            return SimpleNamespace(name=name, permissions_for=lambda _: SimpleNamespace(send_messages=allowed))
+
+        def find(*channels):
+            guild = SimpleNamespace(me=object(), text_channels=channels)
+            client = SimpleNamespace(get_guild=lambda gid: guild if gid == bot_module.MIRIA_SS_GUILD_ID else None)
+            return bot_module.YukinoshitaBot.find_kpi_reminder_channel(client)
+
+        self.assertEqual(find(channel("general"), channel("Work")).name, "Work")
+        self.assertIsNone(find(channel("general"), channel("work", allowed=False)))
+
+    def test_daily_history_keeps_last_value_per_work(self) -> None:
+        monday = NOW - timedelta(days=1)
+        dashboard.save(self.store, self.page(marked=300), 0, monday)
+        dashboard.save(self.store, self.page(marked=800), 0, monday)
+        dashboard.save(self.store, PAGE, 0, NOW)
+        dashboard.save(self.store, PAGE.replace("HARI INI · SCREENING", "HARI INI · ARRIVAL"), 0, NOW)
+        text = dashboard.history(self.store, NOW)
+        self.assertIn("Minggu ini, Screening: target tercapai 1 dari 1 hari", text)
+        self.assertIn("2026-12-21 Screening: 89%, 800 dari ±721, ✅", text)
+        self.assertIn("2026-12-22 Screening: 89%, 576 dari ±721, ⏳", text)
+        self.assertIn("2026-12-22 Arrival", text)
+        self.assertNotIn("300 dari", text)
+        self.assertIn("1 dari 2 hari", dashboard.history(self.store, NOW.replace(hour=19)))
 
 
 if __name__ == "__main__":

@@ -774,6 +774,9 @@ class SkimStore:
                     status TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS kpi_days (
+                    day TEXT NOT NULL, work TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (day, work)
+                );
                 CREATE TABLE IF NOT EXISTS dismissed (
                     item_id INTEGER PRIMARY KEY, created_at TEXT NOT NULL
                 );
@@ -858,7 +861,7 @@ class SkimStore:
                 (item_id, status, json.dumps(reasons), _now(), source),
             )
 
-    def history(self, limit: int = 1000) -> list[dict]:
+    def history(self, limit: int = 5000) -> list[dict]:
         """Semua item yang pernah dinilai, terbaru dulu, lengkap dengan tanda pemilik akun."""
         with self._connect() as db:
             rows = db.execute(
@@ -883,6 +886,18 @@ class SkimStore:
     def set_meta(self, key: str, value: str) -> None:
         with self._connect() as db:
             db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, value))
+
+    def save_kpi_day(self, day: str, work: str, data: str) -> None:
+        with self._connect() as db:
+            db.execute("INSERT OR REPLACE INTO kpi_days VALUES (?,?,?)", (day, work, data))
+
+    def kpi_days(self, since: str) -> list[dict]:
+        """Angka KPI terakhir tiap hari dan tiap pekerjaan, terbaru dulu."""
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT day, data FROM kpi_days WHERE day >= ? ORDER BY day DESC, work", (since,)
+            ).fetchall()
+        return [{"day": r["day"], **json.loads(r["data"])} for r in rows]
 
     def count_marks(self, since: str, until: str) -> dict[str, int]:
         """Jumlah tandamu di kyou.id dalam rentang waktu (ISO WIB). Satu item = tanda terakhirnya."""

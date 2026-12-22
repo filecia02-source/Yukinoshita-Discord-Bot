@@ -5,7 +5,7 @@
 <p align="center"><b>Asisten yang menilai gambar produk di kyou.id, memberi saran Checked atau Revision,<br>dan menandainya setelah kamu setujui</b></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-116%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 116 passing">
+  <img src="https://img.shields.io/badge/Tests-121%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 121 passing">
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
   <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
   <img src="https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3">
@@ -162,6 +162,11 @@ skim atau menandai item. Untuk itu tetap pakai `/skim` dan halaman riwayat.
 `/progress` menampilkan angka dari halaman Image Review di `team.kyou.id`: persen target, jumlah item, pace, dan
 proyeksi akhir hari. Extension membacanya dari tab yang kamu buka, jadi biarkan tab itu terbuka. Kalau datanya sudah
 lama, jam terakhirnya ikut ditulis.
+
+- `/progress tampil:Riwayat`: capaian per hari, plus berapa kali target tercapai minggu dan bulan ini.
+- Pengingat di channel `work` (10:00-19:00) kalau pace kurang untuk mengejar target, paling sering tiap 2 jam, dan kalau ada
+  Arrival yang belum dipilah. Datanya paling lama 30 menit, jadi buka tab Image Review sesekali atau taruh di jendela
+  yang tetap terlihat. Matikan dengan `/progress pengingat:Mati`.
 
 ## Fitur Discord lainnya
 

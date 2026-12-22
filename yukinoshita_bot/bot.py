@@ -115,6 +115,7 @@ MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 MAX_ATTACHMENTS = 5
 DM_IDLE_REMINDER_DAYS = 3
 MIRIA_SS_GUILD_ID = 1552137053184204830
+KPI_REMINDER_CHANNEL = "work"  # di server Miria SS
 MAX_PEER_BOT_TURNS = 3
 PEER_BOT_REPLY_DELAY_SEC = 3.5
 _PEER_BOT_TURNS_BY_CHANNEL: dict[int, int] = {}
@@ -2994,6 +2995,7 @@ class YukinoshitaBot(discord.Client):
         self._social_reminder_task_started = False
         self._dm_idle_reminder_task_started = False
         self._custom_reminder_task_started = False
+        self._kpi_reminder_task_started = False
         self._social_reminder_attempts: set[str] = set()
         self.pending_dm_replies: dict[str, PendingDMReply] = {}
         self._commands_cleaned = False
@@ -3174,6 +3176,44 @@ class YukinoshitaBot(discord.Client):
         if not self._custom_reminder_task_started:
             self._custom_reminder_task_started = True
             self.loop.create_task(self.custom_reminder_loop())
+
+        if not self._kpi_reminder_task_started:
+            self._kpi_reminder_task_started = True
+            self.loop.create_task(self.kpi_reminder_loop())
+
+    def find_kpi_reminder_channel(self) -> Optional[discord.TextChannel]:
+        guild = self.get_guild(MIRIA_SS_GUILD_ID)
+        if guild is None or guild.me is None:
+            return None
+        for channel in guild.text_channels:
+            if channel.name.lower() == KPI_REMINDER_CHANNEL and channel.permissions_for(guild.me).send_messages:
+                return channel
+        return None
+
+    async def kpi_reminder_loop(self) -> None:
+        """Ingatkan di channel Work server Miria SS kalau pace KPI kurang atau ada Arrival yang belum dipilah."""
+        await self.wait_until_ready()
+        while not self.is_closed():
+            try:
+                owner_id = get_configured_owner_id()
+                if owner_id is not None and SKIM_DB_FILE.exists():
+                    store = skim_agent.SkimStore(SKIM_DB_FILE)
+                    text, marks = dashboard.due_reminder(store, now_wib())
+                    channel = self.find_kpi_reminder_channel() if text else None
+                    if text and channel is None:
+                        print("[WARNING] Pengingat KPI dilewati: channel Work tidak ada atau bot tidak boleh menulis di sana.")
+                    elif text:
+                        await channel.send(
+                            f"<@{owner_id}>\n{text}\n-# Matikan lewat `/progress pengingat:Mati`",
+                            allowed_mentions=discord.AllowedMentions(
+                                everyone=False, roles=False, users=[discord.Object(id=owner_id)]
+                            ),
+                        )
+                        for key, value in marks.items():
+                            store.set_meta(key, value)
+            except Exception as error:
+                print(f"[WARNING] Pengingat KPI gagal: {type(error).__name__}")
+            await asyncio.sleep(60)
 
     async def custom_reminder_loop(self) -> None:
         await self.wait_until_ready()
@@ -5379,7 +5419,7 @@ async def slash_bantuan(interaction: discord.Interaction):
         "• `/laporan` — Cetak format `D2D Reza DD/MM` dari tugas yang sudah `✅`.\n"
         "• `/tanya`, `/ringkas` — Obrolan, baca URL, dan ringkas dokumen/gambar.\n"
         "• `/ingat`, `/pelajari`, `/memori` — Kelola memori permanen khusus akunmu.\n"
-        "• `/progress` — Progress KPI Image Review hari ini: target, pace, proyeksi (khusus owner).\n"
+        "• `/progress` — Progress KPI Image Review hari ini: target, pace, proyeksi, riwayat, dan pengingat (khusus owner).\n"
         "• `/skim` — Saran Checked / Revision untuk figure dan merch di kyou.id (khusus owner, hanya di PC).\n"
         "• `/model`, `/status`, `/reset`, `/matikan` — Cek model, status, reset riwayat chat, atau matikan bot."
     )
@@ -5387,14 +5427,36 @@ async def slash_bantuan(interaction: discord.Interaction):
 
 
 @bot.tree.command(name="progress", description="Lihat progress KPI Image Review hari ini (khusus owner)")
-async def slash_progress(interaction: discord.Interaction):
+@app_commands.describe(
+    tampil="Hari ini (default) atau riwayat capaian per hari",
+    pengingat="Nyalakan atau matikan pengingat pace dan Arrival di channel Work",
+)
+@app_commands.choices(
+    tampil=[
+        app_commands.Choice(name="Hari ini", value="hari"),
+        app_commands.Choice(name="Riwayat", value="riwayat"),
+    ],
+    pengingat=[
+        app_commands.Choice(name="Nyala", value="nyala"),
+        app_commands.Choice(name="Mati", value="mati"),
+    ],
+)
+async def slash_progress(
+    interaction: discord.Interaction,
+    tampil: Optional[app_commands.Choice[str]] = None,
+    pengingat: Optional[app_commands.Choice[str]] = None,
+):
     owner_id = get_configured_owner_id()
     if owner_id is None or interaction.user.id != owner_id:
         await interaction.response.send_message("Perintah ini hanya bisa dijalankan oleh pemilik bot.", ephemeral=True)
         return
-    await interaction.response.send_message(
-        dashboard.summary(skim_agent.SkimStore(SKIM_DB_FILE), now_wib()), ephemeral=True
-    )
+    store = skim_agent.SkimStore(SKIM_DB_FILE)
+    show = dashboard.history if tampil and tampil.value == "riwayat" else dashboard.summary
+    text = show(store, now_wib())[:1850]
+    if pengingat:
+        store.set_meta(dashboard.REMINDERS_KEY, pengingat.value)
+        text = f"🔔 Pengingat KPI: **{pengingat.name}**\n\n{text}"
+    await interaction.response.send_message(text, ephemeral=True)
 
 
 @bot.tree.command(name="skim", description="Bantu skim kyou.id: beri saran Checked / Revision (khusus owner)")

@@ -27,9 +27,14 @@
     <section class="panel">
       <div class="toolbar">
         <input id="search" type="search" placeholder="Cari nama item atau item ID" aria-label="Cari nama item atau item ID" />
+        <select id="fCategory" aria-label="Saring kategori"></select>
+        <select id="fDay" aria-label="Saring tanggal dinilai"></select>
+        <select id="fReason" aria-label="Saring alasan"></select>
+        <button id="fClear" type="button" class="btn small">Hapus saringan</button>
         <div class="spacer"></div>
         <label class="pickall" id="pickAllWrap"><input id="pickAll" type="checkbox" /> Pilih semua di halaman ini</label>
         <button id="approveSelected" type="button" class="btn primary">Setujui yang dipilih</button>
+        <button id="rejectSelected" type="button" class="btn">Tolak yang dipilih</button>
         <button id="copy" type="button" class="btn">Salin item ID</button>
         <div class="pager">
           <button id="prev" type="button" class="btn small" aria-label="Halaman sebelumnya">‹</button>

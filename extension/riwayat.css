@@ -30,6 +30,8 @@ h1 { font-size: 20px; margin: 0; }
 .panel { margin: 12px 28px 28px; padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .toolbar input[type="search"] { width: 340px; max-width: 100%; padding: 9px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.toolbar select { padding: 9px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; max-width: 190px; }
+.toolbar select.on { border-color: var(--orange); }
 .spacer { flex: 1; }
 .pickall { display: flex; gap: 6px; align-items: center; color: var(--soft); cursor: pointer; }
 .pager { display: flex; gap: 8px; align-items: center; color: var(--soft); font-size: 13px; }

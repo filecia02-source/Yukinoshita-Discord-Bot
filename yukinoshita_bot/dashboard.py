@@ -14,6 +14,14 @@ from typing import Optional
 META_KEY = "dashboard_kpi"
 PAGE_URL = "https://team.kyou.id/mulmed/image-review"
 STALE_AFTER = timedelta(minutes=5)
+HISTORY_DAYS = 31
+REMINDERS_KEY = "kpi_pengingat"  # "mati" kalau dimatikan
+PACE_SENT_KEY = "kpi_pace_terkirim"
+ARRIVAL_SENT_KEY = "kpi_arrival_terkirim"
+PACE_REPEAT = timedelta(hours=2)
+# Halaman berhenti memperbarui diri saat tabnya tidak terlihat, jadi angka yang agak lama masih dipakai.
+REMIND_MAX_AGE = timedelta(minutes=30)
+REMIND_FROM_HOUR, WORK_END_HOUR = 10, 19
 
 _NUM = r"(\d[\d.,]*)"
 _DURATION = r"(\d+ ?j(?: ?\d+ ?m)?|\d+ ?m)"
@@ -77,8 +85,73 @@ def save(store, text: str, age_seconds: float, now: datetime) -> bool:
     if data is None:
         return False
     data["at"] = (now - timedelta(seconds=max(0.0, age_seconds))).isoformat(timespec="seconds")
-    store.set_meta(META_KEY, json.dumps(data, ensure_ascii=False))
+    saved = json.dumps(data, ensure_ascii=False)
+    store.set_meta(META_KEY, saved)
+    store.save_kpi_day(data["at"][:10], data["work"], saved)
     return True
+
+
+def reminders_on(store) -> bool:
+    return store.get_meta(REMINDERS_KEY) != "mati"
+
+
+def due_reminder(store, now: datetime) -> tuple[str, dict[str, str]]:
+    """Teks pengingat (kosong kalau tidak ada) dan penanda yang disimpan setelah pesannya terkirim."""
+    raw = store.get_meta(META_KEY)
+    if not raw or not reminders_on(store) or not REMIND_FROM_HOUR <= now.hour < WORK_END_HOUR:
+        return "", {}
+    d = json.loads(raw)
+    at = datetime.fromisoformat(d["at"])
+    if now - at > REMIND_MAX_AGE:
+        return "", {}
+    lines, marks = [], {}
+    behind = "pace" in d and "needed" in d and d["marked"] < d["target"] and _number(d["pace"]) < _number(d["needed"])
+    sent = store.get_meta(PACE_SENT_KEY)
+    if behind and (not sent or now - datetime.fromisoformat(sent) >= PACE_REPEAT):
+        left = f", sisa waktu {d['left']}" if "left" in d else ""
+        lines.append(
+            f"⏱️ Pace {d['work']} {d['pace']} barang/jam, butuh ±{d['needed']} untuk kejar target. "
+            f"Baru {d['marked']} dari ±{d['target']}{left}."
+        )
+        marks[PACE_SENT_KEY] = now.isoformat(timespec="seconds")
+    # Sekali sehari, lalu lagi hanya kalau barangnya bertambah.
+    waiting = d.get("arrival_items", 0)
+    day, _, count = store.get_meta(ARRIVAL_SENT_KEY).partition("|")
+    if waiting > (int(count) if day == now.date().isoformat() else 0):
+        lines.append(f"📦 Arrival: {d['arrival_batches']} batch, {waiting} barang belum dipilah.")
+        marks[ARRIVAL_SENT_KEY] = f"{now.date().isoformat()}|{waiting}"
+    if lines:
+        lines.append(f"-# Data Image Review jam {at:%H:%M}.")
+    return "\n".join(lines), marks
+
+
+def _number(text: str) -> float:
+    """Angka gaya Indonesia: titik untuk ribuan, koma untuk desimal."""
+    return float(text.strip(".,").replace(".", "").replace(",", "."))
+
+
+def history(store, now: datetime) -> str:
+    """Capaian per hari. Hari yang belum selesai tidak dihitung gagal."""
+    today = now.date()
+    rows = store.kpi_days((today - timedelta(days=HISTORY_DAYS)).isoformat())
+    if not rows:
+        return "Belum ada riwayat KPI."
+    done = [r for r in rows if r["marked"] >= r["target"] or r["day"] < today.isoformat() or now.hour >= WORK_END_HOUR]
+    monday = (today - timedelta(days=today.weekday())).isoformat()
+    lines = ["**📅 Riwayat KPI**"]
+    for label, since in (("Minggu ini", monday), ("Bulan ini", today.replace(day=1).isoformat())):
+        for work in sorted({r["work"] for r in rows}):
+            group = [r for r in done if r["day"] >= since and r["work"] == work]
+            if group:
+                hit = sum(r["marked"] >= r["target"] for r in group)
+                lines.append(f"{label}, {work}: target tercapai {hit} dari {len(group)} hari yang tercatat")
+    for r in rows:
+        state = "✅ tercapai" if r["marked"] >= r["target"] else "❌ belum tercapai" if r in done else "⏳ masih berjalan"
+        lines.append(
+            f"- {r['day']} {r['work']}: {r['percent']}%, {r['marked']} dari ±{r['target']}, {state} (data jam {r['at'][11:16]})"
+        )
+    lines.append("Hanya hari saat tab Image Review dibuka yang tercatat, memakai angka terakhir yang terbaca.")
+    return "\n".join(lines)
 
 
 def summary(store, now: datetime) -> str:
