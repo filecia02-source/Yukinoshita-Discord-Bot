@@ -31,6 +31,8 @@ from aiohttp import web
 from google.genai import types
 from pydantic import BaseModel
 
+from . import dashboard
+
 WIB = timezone(timedelta(hours=7))
 HOST = "127.0.0.1"
 PORT = 48631
@@ -1328,6 +1330,7 @@ class SkimAgent:
         app.router.add_post("/skim/suggestions", self._handle_suggestions)
         app.router.add_post("/skim/stop", self._handle_stop)
         app.router.add_post("/skim/dismiss", self._handle_dismiss)
+        app.router.add_post("/skim/dashboard", self._handle_dashboard)
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
         await web.TCPSite(self._runner, HOST, PORT).start()
@@ -1431,6 +1434,15 @@ class SkimAgent:
         if type(item_id) is not int:
             return web.json_response({"error": "itemId tidak valid"}, status=400)
         self.store.set_dismissed(item_id, payload.get("dismissed") is not False)
+        return web.json_response(self._state())
+
+    async def _handle_dashboard(self, request: web.Request) -> web.Response:
+        payload = await _read_json(request)
+        text, age = payload.get("text"), payload.get("ageSeconds", 0)
+        if not isinstance(text, str) or type(age) not in (int, float) or not 0 <= age < 7 * 86400:
+            return web.json_response({"error": "data dashboard tidak valid"}, status=400)
+        if not dashboard.save(self.store, text, age, datetime.now(WIB)):
+            return web.json_response({"error": "angka KPI tidak ditemukan"}, status=422)
         return web.json_response(self._state())
 
     async def _handle_stop(self, request: web.Request) -> web.Response:

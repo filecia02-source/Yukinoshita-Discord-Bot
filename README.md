@@ -5,7 +5,7 @@
 <p align="center"><b>Asisten yang menilai gambar produk di kyou.id, memberi saran Checked atau Revision,<br>dan menandainya setelah kamu setujui</b></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-110%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 110 passing">
+  <img src="https://img.shields.io/badge/Tests-116%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 116 passing">
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
   <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
   <img src="https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3">
@@ -152,9 +152,16 @@ pemilik bot:
 - `keychain hari ini yang only 1 apa aja`
 - `item 176920 kenapa direvisi`
 - `masih ada yang ragu ga?`
+- `progress hari ini sudah berapa?`
 
 Jumlah dan daftar item dihitung oleh kode, lalu Yukinoshita yang menjelaskannya. Lewat obrolan dia tidak bisa memulai
 skim atau menandai item. Untuk itu tetap pakai `/skim` dan halaman riwayat.
+
+### Progress KPI
+
+`/progress` menampilkan angka dari halaman Image Review di `team.kyou.id`: persen target, jumlah item, pace, dan
+proyeksi akhir hari. Extension membacanya dari tab yang kamu buka, jadi biarkan tab itu terbuka. Kalau datanya sudah
+lama, jam terakhirnya ikut ditulis.
 
 ## Fitur Discord lainnya
 
@@ -170,7 +177,7 @@ Daftar lengkapnya ada di `/bantuan`.
 ```text
 bot.py               Titik masuk
 yukinoshita_bot/     Kode bot: Discord, penilai skim, Claude, dan Gemini
-extension/           Extension Chrome untuk kyou.id
+extension/           Extension Chrome untuk kyou.id dan Image Review
 skim_rules*.md       Aturan penilaian yang dikirim ke AI
 tests/               Unit test: python -m unittest discover -s tests
 docs/                Gambar README

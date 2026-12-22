@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Yukinoshita Skim",
-  "version": "0.9.5",
+  "version": "0.10.0",
   "description": "Saran skim kyou.id dari Yukinoshita. Hanya menandai setelah kamu menyetujui.",
   "minimum_chrome_version": "111",
   "host_permissions": [
@@ -30,6 +30,15 @@
       ],
       "js": [
         "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://team.kyou.id/*"
+      ],
+      "js": [
+        "dashboard.js"
       ],
       "run_at": "document_idle"
     }

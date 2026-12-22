@@ -407,6 +407,13 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status, 403)
         self.assertEqual(await self.post("label", {"itemId": "1", "status": "hapus"}), 400)
 
+    async def test_dashboard_numbers_are_stored(self) -> None:
+        page = "Hari ini · Screening 89% dari target hari ini Barang ditandai 576 · target ±721"
+        self.assertEqual(await self.post("dashboard", {"text": page, "ageSeconds": 3.5}), 200)
+        self.assertIn('"marked": 576', self.store.get_meta("dashboard_kpi"))
+        self.assertEqual(await self.post("dashboard", {"text": "memuat", "ageSeconds": 0}), 422)
+        self.assertEqual(await self.post("dashboard", {"text": page, "ageSeconds": "x"}), 400)
+
 
 if __name__ == "__main__":
     unittest.main()

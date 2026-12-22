@@ -14,6 +14,7 @@ from typing import Iterable, Optional
 
 import sqlite3
 
+from . import dashboard
 from .skim_agent import BAD_MAIN, NEEDS_PHOTO, ONLY_ONE, WRONG_NAME, SkimStore
 
 REASONS = (BAD_MAIN, NEEDS_PHOTO, ONLY_ONE, WRONG_NAME)
@@ -36,7 +37,7 @@ RECENT_ITEMS = 5
 MATCHED_ITEMS = 25
 
 _QUESTION = re.compile(
-    r"\b(berapa|minta|kasih|kasi|list|daftar|lihat|liat|tampilkan|rekap|mana|apa aja|apa saja|terbaru|terakhir)\b"
+    r"\b(berapa|minta|kasih|kasi|list|daftar|lihat|liat|tampilkan|rekap|mana|gimana|kpi|apa aja|apa saja|terbaru|terakhir)\b"
     r"|\bdata\s+(screening|skim|checked|revisi|revision|ragu|hari|kemarin)",
     re.IGNORECASE,
 )
@@ -54,6 +55,8 @@ Data di bawah diambil langsung dari database saat pesan ini masuk, jadi pakai in
 Pengguna ini pemilik datanya, jadi boleh dibagikan kepadanya, termasuk di server.
 - Screening = item yang ditandai Revision. Skim Image = item yang ditandai Checked. Ini istilah laporan D2D.
 - "Tanda" = keputusan pengguna di kyou.id. "Saran" = penilaian Yukinoshita yang belum tentu disetujui.
+- Progress, target, pace, dan KPI hari ini: pakai [KPI IMAGE REVIEW], angka resmi dari team.kyou.id. Sebutkan jam datanya kalau ada tanda ⚠️.
+- Angka KPI dan hitungan D2D boleh berbeda: KPI menghitung semua tanda hari ini, D2D menghitung sejak laporan terakhir dan hanya yang tercatat extension.
 - Ragu = Yukinoshita tidak yakin dan pengguna yang memutuskan.
 - Alasan Revision: {', '.join(REASONS)}.
 - Kalau diminta data, langsung beri angka dan item yang relevan, sebutkan tanggal atau rentangnya. Tulis item sebagai [ID](<url>) nama.
@@ -204,8 +207,9 @@ def _matching(rows: list[dict], prompt: str, now: datetime) -> str:
 
 def build(store: SkimStore, prompt: str, now: datetime) -> str:
     rows = _rows(store)
+    kpi = f"[KPI IMAGE REVIEW]\n{dashboard.summary(store, now).replace('**', '')}\n\n"
     if not rows:
-        return "[DATA SKIM]\nBelum ada item yang dinilai atau ditandai."
+        return kpi + "[DATA SKIM]\nBelum ada item yang dinilai atau ditandai."
     marked = [r for r in rows if r["mark"]]
     waiting = [r for r in rows if not r["mark"] and not r["dismissed"]]
     since, until = store.d2d_window()
@@ -243,4 +247,4 @@ def build(store: SkimStore, prompt: str, now: datetime) -> str:
     if waiting:
         lines += ["", f"Belum ditandai, {min(RECENT_ITEMS, len(waiting))} terbaru:", *(_line(r) for r in waiting[:RECENT_ITEMS])]
     found = _matching(rows, prompt, now)
-    return "\n".join(lines) + (f"\n\n{found}" if found else "")
+    return kpi + "\n".join(lines) + (f"\n\n{found}" if found else "")

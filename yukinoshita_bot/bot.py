@@ -26,7 +26,7 @@ from google import genai
 from google.genai import types
 from .bot_telemetry import BotTelemetry
 from .chat_log import ChatLogMessage, ChatLogStore, import_discord_history, import_saved_histories
-from . import skim_agent, work_data
+from . import dashboard, skim_agent, work_data
 from .claude_client import CLAUDE_MODEL, ClaudeClient, is_claude_model
 
 # ==============================================================================
@@ -5379,10 +5379,22 @@ async def slash_bantuan(interaction: discord.Interaction):
         "• `/laporan` — Cetak format `D2D Reza DD/MM` dari tugas yang sudah `✅`.\n"
         "• `/tanya`, `/ringkas` — Obrolan, baca URL, dan ringkas dokumen/gambar.\n"
         "• `/ingat`, `/pelajari`, `/memori` — Kelola memori permanen khusus akunmu.\n"
+        "• `/progress` — Progress KPI Image Review hari ini: target, pace, proyeksi (khusus owner).\n"
         "• `/skim` — Saran Checked / Revision untuk figure dan merch di kyou.id (khusus owner, hanya di PC).\n"
         "• `/model`, `/status`, `/reset`, `/matikan` — Cek model, status, reset riwayat chat, atau matikan bot."
     )
     await interaction.response.send_message(help_text, ephemeral=True)
+
+
+@bot.tree.command(name="progress", description="Lihat progress KPI Image Review hari ini (khusus owner)")
+async def slash_progress(interaction: discord.Interaction):
+    owner_id = get_configured_owner_id()
+    if owner_id is None or interaction.user.id != owner_id:
+        await interaction.response.send_message("Perintah ini hanya bisa dijalankan oleh pemilik bot.", ephemeral=True)
+        return
+    await interaction.response.send_message(
+        dashboard.summary(skim_agent.SkimStore(SKIM_DB_FILE), now_wib()), ephemeral=True
+    )
 
 
 @bot.tree.command(name="skim", description="Bantu skim kyou.id: beri saran Checked / Revision (khusus owner)")
