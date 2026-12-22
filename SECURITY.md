@@ -15,7 +15,7 @@ Semuanya sudah ada di `.gitignore`. Jangan upload lewat web GitHub, karena cara 
   di kegagalan pertama. Password kyou.id tidak pernah disimpan; yang dipakai sesi login di Chrome.
 - Claude dijalankan lewat `claude -p` dengan semua tool PC dimatikan (kecuali pencarian web), dan hanya
   untuk permintaan pemilik bot.
-- Perintah akses PC (`/pc`, `/build`) khusus pemilik dan dibatasi ke folder yang diizinkan di `.env`.
+- Bot tidak punya perintah untuk membuka file atau menjalankan program di PC. Data kerja hanya dibagikan ke pemilik bot.
 
 ## Melaporkan masalah keamanan
 

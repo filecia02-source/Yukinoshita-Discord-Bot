@@ -1,8 +1,7 @@
 """Claude Haiku lewat `claude -p`, dibungkus supaya bentuknya sama dengan client Gemini.
 
 Memakai langganan pemilik bot (CLAUDE_CODE_OAUTH_TOKEN dari `claude setup-token`), jadi
-hanya boleh dipakai untuk permintaan pemilik bot sendiri. Semua tool PC dimatikan; yang
-bisa dinyalakan hanya pencarian web.
+hanya boleh dipakai untuk permintaan pemilik bot sendiri. Semua tool dimatikan.
 """
 
 from __future__ import annotations
@@ -75,21 +74,6 @@ def _usage(raw: dict) -> SimpleNamespace:
     )
 
 
-def _sources(event: dict) -> list[SimpleNamespace]:
-    """Tautan hasil WebSearch, dalam bentuk grounding metadata Gemini."""
-    result = event.get("tool_use_result")
-    chunks = [
-        SimpleNamespace(web=SimpleNamespace(uri=link.get("url"), title=link.get("title")))
-        for group in (result.get("results") or [] if isinstance(result, dict) else [])
-        if isinstance(group, dict)
-        for link in group.get("content") or []
-        if isinstance(link, dict)
-    ]
-    if not chunks:
-        return []
-    return [SimpleNamespace(grounding_metadata=SimpleNamespace(grounding_chunks=chunks))]
-
-
 def _error_from(result: dict) -> RuntimeError:
     detail = str(result.get("result") or result.get("errors") or result.get("subtype") or "")[:300]
     status = result.get("api_error_status")
@@ -128,7 +112,6 @@ class ClaudeClient:
     async def _events(self, model: str, contents: list, config: object) -> AsyncIterator[dict]:
         work_dir = self._config_dir / "kosong"
         work_dir.mkdir(parents=True, exist_ok=True)
-        search = bool(getattr(config, "tools", None))
         payload = {"type": "user", "message": {"role": "user", "content": build_blocks(contents)}}
         # Lewat file karena panjang argumen di Windows terbatas.
         handle, prompt_file = tempfile.mkstemp(suffix=".md", dir=self._config_dir)
@@ -138,13 +121,11 @@ class ClaudeClient:
                 file.write(str(getattr(config, "system_instruction", None) or "Jawab permintaan pengguna."))
             args = [
                 "-p", "--model", model, "--effort", self._effort,
-                "--tools", "WebSearch" if search else "",
+                "--tools", "",
                 "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
                 "--input-format", "stream-json", "--output-format", "stream-json",
                 "--verbose", "--include-partial-messages", "--system-prompt-file", prompt_file,
             ]
-            if search:
-                args += ["--allowedTools", "WebSearch"]
             async with self._slots:
                 process = await asyncio.create_subprocess_exec(
                     self._executable,
@@ -205,8 +186,6 @@ class ClaudeClient:
                     delta = (event.get("event") or {}).get("delta") or {}
                     if delta.get("type") == "text_delta" and delta.get("text"):
                         yield SimpleNamespace(text=delta["text"], usage_metadata=None, candidates=[])
-                elif kind == "user" and (found := _sources(event)):
-                    yield SimpleNamespace(text="", usage_metadata=None, candidates=found)
                 elif kind == "result":
                     yield SimpleNamespace(
                         text="", usage_metadata=_usage(event.get("usage") or {}), candidates=[]

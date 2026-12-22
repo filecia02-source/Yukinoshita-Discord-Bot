@@ -5,7 +5,7 @@
 <p align="center"><b>Asisten yang menilai gambar produk di kyou.id, memberi saran Checked atau Revision,<br>dan menandainya setelah kamu setujui</b></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-112%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 112 passing">
+  <img src="https://img.shields.io/badge/Tests-110%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 110 passing">
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
   <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
   <img src="https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3">
@@ -19,6 +19,7 @@
   <a href="#hasil-uji">Hasil uji</a> •
   <a href="#cara-pakai">Cara pakai</a> •
   <a href="#pemasangan">Pemasangan</a> •
+  <a href="#tanya-data-lewat-obrolan">Tanya data</a> •
   <a href="#fitur-discord-lainnya">Fitur Discord lainnya</a> •
   <a href="#keamanan-dan-privasi">Privasi</a>
 </p>
@@ -141,13 +142,26 @@ Butuh PC Windows, Python 3.13, dan Chrome yang sudah login ke kyou.id.
    Jalankan bot lebih dulu, karena bot yang membuat token lokal untuk extension.
 5. Di Discord, ketik `/skim aksi:Mulai kategori:Badge`.
 
+## Tanya data lewat obrolan
+
+Mention `@Yukinoshita`, kirim DM, atau pakai `/tanya`. Jawabannya memakai data terbaru dari database, khusus untuk
+pemilik bot:
+
+- `minta data screening terbaru`
+- `kemarin aku nandain berapa? kategori apa aja`
+- `keychain hari ini yang only 1 apa aja`
+- `item 176920 kenapa direvisi`
+- `masih ada yang ragu ga?`
+
+Jumlah dan daftar item dihitung oleh kode, lalu Yukinoshita yang menjelaskannya. Lewat obrolan dia tidak bisa memulai
+skim atau menandai item. Untuk itu tetap pakai `/skim` dan halaman riwayat.
+
 ## Fitur Discord lainnya
 
 - **Laporan D2D:** `/laporan`, dan otomatis jam 19:00 WIB. Jumlah Revision dan Checked dari kyou.id terisi sendiri.
 - **Rencana kerja:** `/plan` untuk Full Skim atau Full Revisi.
-- **Obrolan dan riset:** mention `@Yukinoshita`, `/tanya`, `/riset`, `/ringkas`. Bisa membaca gambar, PDF, dan teks.
+- **Obrolan:** mention `@Yukinoshita`, `/tanya`, `/ringkas`. Bisa membaca gambar, PDF, teks, dan isi tautan.
 - **Memori dan pengingat:** `/ingat`, `/memori`, `/ingetin`.
-- **Akses PC khusus pemilik:** `/pc`, `/build`.
 
 Daftar lengkapnya ada di `/bantuan`.
 
@@ -168,7 +182,7 @@ docs/                Gambar README
 - Extension memakai sesi login di Chrome. Password tidak disimpan.
 - Token dan data kerja hanya ada di PC (`.env`, `bot_config.json`, `data/`, `extension/config.local.json`) dan
   dikecualikan dari Git.
-- Gambar item dikirim ke Claude atau Gemini untuk dinilai.
+- Gambar item dikirim ke Claude atau Gemini untuk dinilai. Saat kamu mengobrol, ringkasan data skim ikut dikirim.
 
 Detailnya di [SECURITY.md](SECURITY.md). Panduan mengubah kode ada di [CONTRIBUTING.md](CONTRIBUTING.md).
 Lisensi [MIT](LICENSE).

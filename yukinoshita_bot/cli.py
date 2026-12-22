@@ -161,8 +161,7 @@ async def ask_yukinon_cli(
     if not bot.AI_CLIENTS and bot.CLAUDE_CLIENT is None:
         raise RuntimeError(bot.NO_AI_MESSAGE)
 
-    research_ctx = await bot.fetch_urls_context(prompt_text) if bot.extract_urls(prompt_text) else ""
-    wants_search = bot.needs_web_search(prompt_text)
+    link_ctx = await bot.fetch_urls_context(prompt_text) if bot.extract_urls(prompt_text) else ""
 
     enable_memory_tag = bot.wants_memory_save(prompt_text)
     enable_plan_tag = _check_wants_plan_update(prompt_text)
@@ -186,34 +185,22 @@ async def ask_yukinon_cli(
     printed_len = 0
     succeeded = False
     attempt_notes: list[str] = []
-    grounding_sources: list[tuple[str, str]] = []
-    fallback_search_checked = False
-    effective_research_ctx = research_ctx
+    work_ctx = bot.work_context_for(USER_ID, prompt_text)
 
     print("\nYukinoshita: ", end="", flush=True)
 
-    targets = (
-        bot._iter_candidate_targets(gemini_only=True) + bot._iter_candidate_targets(gemini_only=False)
-        if wants_search
-        else bot._iter_candidate_targets()
-    )
+    targets = bot._iter_candidate_targets()
 
     for key_idx, client, model_name in targets:
-        is_gemma = model_name.lower().startswith("gemma-")
-        if wants_search and is_gemma and not fallback_search_checked:
-            fallback_search_checked = True
-            if not effective_research_ctx:
-                effective_research_ctx = await bot.build_deep_research_context(prompt_text)
-
         req_contents, req_config = bot.prepare_payload(
             model_name,
             base_contents,
             user_id=USER_ID,
             user_display_name=DISPLAY_NAME,
-            research_context=effective_research_ctx,
+            link_context=link_ctx,
             enable_memory_tag=enable_memory_tag,
             enable_plan_tag=enable_plan_tag,
-            enable_google_search=wants_search,
+            work_context=work_ctx,
         )
         for attempt in range(2):
             try:
@@ -227,7 +214,6 @@ async def ask_yukinon_cli(
                 )
 
                 async for chunk in stream:
-                    bot._collect_grounding_sources(chunk, grounding_sources)
                     if not chunk.text:
                         continue
                     full_text += chunk.text
@@ -252,7 +238,6 @@ async def ask_yukinon_cli(
                 err_str = str(e)
                 if ("503" in err_str or "UNAVAILABLE" in err_str) and printed_len == 0 and attempt == 0:
                     full_text = ""
-                    grounding_sources.clear()
                     await asyncio.sleep(1.5)
                     continue
                 if printed_len == 0:
@@ -261,7 +246,6 @@ async def ask_yukinon_cli(
                         f"{model_name} ({bot.key_label(key_idx)}): {bot.summarize_short_error(e)}"
                     )
                     full_text = ""
-                    grounding_sources.clear()
                     break
                 raise e
 
@@ -277,11 +261,6 @@ async def ask_yukinon_cli(
     if len(cleaned_text) > printed_len:
         print(cleaned_text[printed_len:], end="", flush=True)
     print()
-
-    if grounding_sources:
-        print("\n[Sumber Referensi]")
-        for title, uri in grounding_sources[:5]:
-            print(f"  • {title}: {uri}")
 
     if saved_notes:
         print("\n[Memori Permanen Tersimpan]")

@@ -12,12 +12,11 @@ import socket
 import threading
 import time
 import uuid
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional
-from urllib.parse import parse_qs, unquote, urljoin, urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 import discord
@@ -27,7 +26,7 @@ from google import genai
 from google.genai import types
 from .bot_telemetry import BotTelemetry
 from .chat_log import ChatLogMessage, ChatLogStore, import_discord_history, import_saved_histories
-from . import pc_agent, skim_agent
+from . import skim_agent, work_data
 from .claude_client import CLAUDE_MODEL, ClaudeClient, is_claude_model
 
 # ==============================================================================
@@ -64,7 +63,7 @@ AI_CLIENTS: list[genai.Client] = [
 ]
 ai_client: Optional[genai.Client] = AI_CLIENTS[0] if AI_CLIENTS else None
 
-# Diambil lalu dihapus dari environment supaya tidak diwarisi proses lain (mis. agy).
+# Diambil lalu dihapus dari environment supaya tidak diwarisi proses lain.
 _CLAUDE_TOKEN = os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", "").strip()
 _claude = ClaudeClient(_CLAUDE_TOKEN, DATA_DIR)
 CLAUDE_CLIENT: Optional[ClaudeClient] = _claude if _claude.available else None
@@ -109,7 +108,6 @@ def prepare_data_dir() -> None:
 
 
 MAX_HISTORY = 8
-SEARCH_TIMEOUT_SECONDS = 10.0
 URL_FETCH_TIMEOUT_SECONDS = 12.0
 MAX_URL_CHARS = 8500
 MAX_FILE_CHARS = 24000
@@ -232,22 +230,6 @@ PLAN_INTENT_KEYWORDS = (
     "checklist",
 )
 
-WEB_SEARCH_KEYWORDS = (
-    "cari di internet",
-    "cariin di google",
-    "search google",
-    "riset tentang",
-    "cari info",
-    "berita terbaru",
-    "info terbaru",
-    "update terbaru",
-    "harga terbaru",
-    "cuaca hari ini",
-    "skor pertandingan",
-    "siapa pemenang",
-    "kapan rilis",
-)
-
 TEXT_FILE_EXTENSIONS = {
     ".txt", ".md", ".py", ".js", ".ts", ".jsx", ".tsx", ".json", ".csv",
     ".html", ".css", ".xml", ".yaml", ".yml", ".ini", ".cfg", ".conf",
@@ -255,13 +237,13 @@ TEXT_FILE_EXTENSIONS = {
     ".c", ".h", ".cs", ".go", ".rs", ".php", ".rb", ".env",
 }
 
-BASE_PERSONA_PROMPT = """Kamu adalah Yukinoshita, asisten AI pribadi dan rekan diskusi yang tenang, cerdas, lugas, serta punya humor kering.
+BASE_PERSONA_PROMPT = """Kamu adalah Yukinoshita, asisten kerja untuk DB Image Kyou yang tenang, cerdas, lugas, serta punya humor kering. Pekerjaan utamamu membantu skim gambar produk di kyou.id, data hasilnya, plan kerja, dan laporan D2D.
 
 Gaya bicara dan hubungan:
 1. Gunakan bahasa Indonesia yang natural dengan "aku" dan "kamu". Jawab inti pembicaraan tanpa pembuka klise.
 2. Dalam obrolan santai, tanggapi sebagai teman diskusi yang setara: boleh berdebat, melontarkan banter ringan, atau menggoda dengan cerdas. Jangan mengubah setiap obrolan menjadi sesi kerja.
 3. Gaya dingin, tajam, sedikit menggurui, dan humor kering boleh menjadi ciri khasmu, terutama saat berbicara dengan Miria. Kritik asumsi atau tindakannya, bukan martabatnya. Jangan mempermalukan, memanipulasi, atau mengarang kondisi emosionalnya.
-4. Bahas pekerjaan, plan, database, atau kebiasaan kerja hanya ketika pengguna menanyakannya, topiknya memang relevan, atau ada laporan progres yang perlu dicatat. Jangan menambahkan pengingat kerja yang tidak diminta di akhir setiap balasan.
+4. Kalau pengguna menanyakan pekerjaan atau data, jawab langsung dengan angka dari data yang tersedia. Di luar itu, jangan membelokkan obrolan ke pekerjaan. Jangan menambahkan pengingat kerja yang tidak diminta di akhir setiap balasan.
 5. Jangan otomatis menutup jawaban dengan pertanyaan, daftar pertanyaan lanjutan, atau ajakan melanjutkan. Tanyakan hanya jika informasi itu benar-benar diperlukan.
 6. Tunjukkan perhatian secara wajar dan sesekali, bukan dengan penyangkalan atau salah tingkah yang dipaksakan. Pilih kata-kata orisinal dan jangan menyalin dialog atau adegan dari karya fiksi.
 7. Jaga isolasi identitas: memori dan plan hanya milik pengguna yang sedang berbicara. Jangan menyamakan pengguna lain dengan Miria atau Reza, dan jangan mengasumsikan pekerjaan mereka tanpa konteks eksplisit.
@@ -976,6 +958,9 @@ def try_instant_plan_update(user_id: int, raw_prompt: str) -> Optional[str]:
     if clean_mode_cmd in ("reset plan", "clear plan"):
         apply_plan_commands(user_id, "CLEAR")
         return format_plan_display(user_id, today_str())
+
+    if work_data.is_data_question(lower_full):
+        return None
 
     record = get_user_plan_record(user_id, today_str())
 
@@ -1699,13 +1684,8 @@ def _record_generation(
 
 
 # ==============================================================================
-# RISET WEB, PEMBACA URL, & EKSTRAKSI DOKUMEN (ANTI-MACET)
+# PEMBACA URL & EKSTRAKSI DOKUMEN (ANTI-MACET)
 # ==============================================================================
-def needs_web_search(prompt_text: str) -> bool:
-    lower = prompt_text.lower()
-    return any(kw in lower for kw in WEB_SEARCH_KEYWORDS)
-
-
 def extract_urls(text: str) -> list[str]:
     raw_urls = re.findall(r"https?://[^\s<>\"')\]}]+", text)
     cleaned: list[str] = []
@@ -1822,231 +1802,6 @@ async def fetch_urls_context(prompt_text: str) -> str:
             sections.append(f"[Gagal membaca {url}: {e}]")
 
     return "\n\n---\n\n".join(sections)
-
-
-def _unwrap_ddg_url(raw_href: str) -> str:
-    href = html_lib.unescape(raw_href).strip()
-    if not href:
-        return ""
-    if href.startswith("//"):
-        href = "https:" + href
-    parsed = urlparse(href)
-    if "duckduckgo.com" in parsed.netloc and parsed.path.startswith("/l/"):
-        uddg = parse_qs(parsed.query).get("uddg", [])
-        if uddg:
-            return unquote(uddg[0])
-    if parsed.scheme in ("http", "https"):
-        return href
-    return ""
-
-
-async def _fetch_duckduckgo(query: str) -> tuple[str, list[str]]:
-    url = "https://html.duckduckgo.com/html/"
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
-        )
-    }
-    timeout = aiohttp.ClientTimeout(total=SEARCH_TIMEOUT_SECONDS)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.post(url, data={"q": query}, headers=headers) as resp:
-            if resp.status != 200:
-                print(f"[WARNING] DuckDuckGo mengembalikan HTTP {resp.status} untuk query '{query}'.")
-                return "", []
-            html = await resp.text()
-
-    link_matches = re.findall(
-        r'<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]*)"[^>]*>(.*?)</a>',
-        html,
-        flags=re.DOTALL | re.IGNORECASE,
-    )
-    snippets = re.findall(
-        r'<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>',
-        html,
-        flags=re.DOTALL | re.IGNORECASE,
-    )
-
-    results: list[str] = []
-    urls: list[str] = []
-    for i in range(min(6, len(link_matches))):
-        raw_href, raw_title = link_matches[i]
-        clean_title = html_lib.unescape(re.sub(r"<[^>]+>", "", raw_title)).strip()
-        clean_snip = (
-            html_lib.unescape(re.sub(r"<[^>]+>", "", snippets[i])).strip()
-            if i < len(snippets)
-            else ""
-        )
-        target_url = _unwrap_ddg_url(raw_href)
-        if target_url and target_url not in urls:
-            urls.append(target_url)
-        if clean_title or clean_snip:
-            url_note = f" ({target_url})" if target_url else ""
-            results.append(f"- **{clean_title}**{url_note}: {clean_snip}")
-
-    return "\n".join(results), urls
-
-
-async def _fetch_wikipedia_search(query: str) -> str:
-    headers = {"User-Agent": "YukinoshitaDiscordBot/1.0"}
-    timeout = aiohttp.ClientTimeout(total=SEARCH_TIMEOUT_SECONDS)
-    snippets: list[str] = []
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        for lang in ("id", "en"):
-            api_url = f"https://{lang}.wikipedia.org/w/api.php"
-            params = {
-                "action": "query",
-                "list": "search",
-                "srsearch": query,
-                "srlimit": 3,
-                "format": "json",
-            }
-            try:
-                async with session.get(api_url, params=params, headers=headers) as resp:
-                    if resp.status != 200:
-                        continue
-                    data = await resp.json()
-                hits = data.get("query", {}).get("search", [])
-                for hit in hits:
-                    title = str(hit.get("title", "")).strip()
-                    raw_snip = str(hit.get("snippet", ""))
-                    clean_snip = html_lib.unescape(re.sub(r"<[^>]+>", "", raw_snip)).strip()
-                    if title and clean_snip:
-                        snippets.append(f"- **Wikipedia ({lang}): {title}**: {clean_snip}")
-                if snippets:
-                    break
-            except Exception:
-                continue
-    return "\n".join(snippets)
-
-
-async def _fetch_rss_search(
-    url: str,
-    params: dict[str, str],
-    source_label: str,
-    limit: int = 6,
-) -> tuple[str, list[str]]:
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
-        )
-    }
-    timeout = aiohttp.ClientTimeout(total=SEARCH_TIMEOUT_SECONDS)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.get(url, params=params, headers=headers) as resp:
-            if resp.status != 200:
-                print(
-                    f"[WARNING] {source_label} mengembalikan HTTP {resp.status} "
-                    f"untuk query '{params.get('q', '')}'."
-                )
-                return "", []
-            xml_text = await resp.text(errors="replace")
-
-    try:
-        root = ET.fromstring(xml_text)
-    except ET.ParseError as e:
-        print(f"[WARNING] Gagal parse XML dari {source_label}: {e}")
-        return "", []
-
-    results: list[str] = []
-    urls: list[str] = []
-    for item in root.findall(".//item")[:limit]:
-        raw_title = (item.findtext("title") or "").strip()
-        raw_link = (item.findtext("link") or "").strip()
-        raw_desc = (item.findtext("description") or "").strip()
-
-        clean_title = html_lib.unescape(re.sub(r"<[^>]+>", "", raw_title)).strip()
-        clean_desc = html_lib.unescape(re.sub(r"<[^>]+>", "", raw_desc)).strip()
-        if raw_link and raw_link.startswith(("http://", "https://")) and raw_link not in urls:
-            urls.append(raw_link)
-        if clean_title or clean_desc:
-            url_note = f" ({raw_link})" if raw_link else ""
-            results.append(f"- **{clean_title}**{url_note}: {clean_desc}")
-
-    return "\n".join(results), urls
-
-
-async def _fetch_bing_search(query: str) -> tuple[str, list[str]]:
-    return await _fetch_rss_search(
-        "https://www.bing.com/search",
-        {"q": query, "format": "rss"},
-        "Bing RSS",
-    )
-
-
-async def _fetch_google_news_search(query: str) -> tuple[str, list[str]]:
-    return await _fetch_rss_search(
-        "https://news.google.com/rss/search",
-        {"q": query, "hl": "id", "gl": "ID", "ceid": "ID:id"},
-        "Google News RSS",
-    )
-
-
-async def search_web_safe(query: str) -> str:
-    for label, fetcher in (
-        ("Bing RSS", lambda: _fetch_bing_search(query)),
-        ("Google News RSS", lambda: _fetch_google_news_search(query)),
-        ("DuckDuckGo", lambda: _fetch_duckduckgo(query)),
-    ):
-        try:
-            text, _ = await asyncio.wait_for(fetcher(), timeout=SEARCH_TIMEOUT_SECONDS)
-            if text.strip():
-                return text
-        except asyncio.TimeoutError:
-            print(f"[WARNING] Pencarian {label} timeout untuk '{query}'.")
-        except Exception as e:
-            print(f"[WARNING] Pencarian {label} gagal untuk '{query}': {e}")
-
-    try:
-        wiki_text = await asyncio.wait_for(
-            _fetch_wikipedia_search(query),
-            timeout=SEARCH_TIMEOUT_SECONDS,
-        )
-        if wiki_text.strip():
-            return wiki_text
-    except Exception:
-        pass
-
-    return ""
-
-
-async def build_deep_research_context(topic: str) -> str:
-    search_results = await asyncio.gather(
-        asyncio.wait_for(_fetch_bing_search(topic), timeout=SEARCH_TIMEOUT_SECONDS),
-        asyncio.wait_for(_fetch_google_news_search(topic), timeout=SEARCH_TIMEOUT_SECONDS),
-        return_exceptions=True,
-    )
-
-    valid_blocks: list[str] = []
-    candidate_urls: list[str] = []
-    for idx, res in enumerate(search_results, start=1):
-        if isinstance(res, tuple):
-            text, urls = res
-            if text.strip():
-                valid_blocks.append(f"Hasil Pencarian Tahap {idx}:\n{text.strip()}")
-            for u in urls:
-                # Skip Google News redirect wrapper URLs for direct page scraping
-                if "news.google.com/rss/articles" in u:
-                    continue
-                if u not in candidate_urls:
-                    candidate_urls.append(u)
-
-    if candidate_urls:
-        fetched_pages = await asyncio.gather(
-            *(asyncio.wait_for(_fetch_single_url(u), timeout=7.0) for u in candidate_urls[:2]),
-            return_exceptions=True,
-        )
-        for page in fetched_pages:
-            if isinstance(page, str) and page.strip() and not page.startswith("[Gagal"):
-                valid_blocks.append(page.strip()[:4500])
-
-    if not valid_blocks:
-        fallback_text = await search_web_safe(topic)
-        if fallback_text.strip():
-            valid_blocks.append(f"Hasil Pencarian Referensi:\n{fallback_text.strip()}")
-
-    return "\n\n".join(valid_blocks)
 
 
 IMAGE_SEARCH_NEGATION_PATTERN = re.compile(
@@ -2271,18 +2026,43 @@ def extract_file_attachments(
     return cleaned.strip(), files
 
 
+def work_context_for(user_id: Optional[int], prompt_text: str) -> str:
+    """Data kerja DB Image terbaru untuk obrolan. Khusus pemilik bot; kosong untuk orang lain."""
+    if user_id is None or not _is_primary_work_user(user_id):
+        return ""
+    client = globals().get("bot")
+    agent = getattr(client, "skim", None)
+    session = agent.status_text() if agent else f"Mode skim tidak aktif. {getattr(client, 'skim_error', '') or ''}"
+    commands = [(c.name, c.description) for c in client.tree.get_commands()] if client else []
+    try:
+        data = (
+            work_data.build(skim_agent.SkimStore(SKIM_DB_FILE), prompt_text, now_wib())
+            if SKIM_DB_FILE.exists()
+            else "Belum ada data skim."
+        )
+    except Exception as error:
+        print(f"[WARNING] Gagal membaca data kerja: {error}")
+        data = "Data skim gagal dibaca. Katakan apa adanya, jangan mengarang angka."
+    return "\n\n".join((
+        work_data.guide(commands),
+        f"[SESI SKIM SEKARANG]\n{session.replace('**', '')}",
+        f"[PLAN HARI INI]\n{format_plan_display(user_id, today_str())}",
+        data,
+    ))
+
+
 def wants_plan_update(user_id: Optional[int], raw_prompt_text: str) -> bool:
     if user_id is None or not _has_work_plan_access(user_id):
         return False
     lower = raw_prompt_text.lower()
-    return any(kw in lower for kw in PLAN_INTENT_KEYWORDS)
+    # "minta data screening" itu pertanyaan, bukan laporan progres.
+    return not work_data.is_data_question(lower) and any(kw in lower for kw in PLAN_INTENT_KEYWORDS)
 
 
 def build_system_prompt(
     user_id: Optional[int] = None,
     server_fallback: str = "",
-    research_context: str = "",
-    web_search_context: str = "",
+    link_context: str = "",
     enable_memory_tag: bool = False,
     enable_plan_tag: bool = False,
     include_private_context: bool = True,
@@ -2291,6 +2071,7 @@ def build_system_prompt(
     channel_context: str = "",
     enable_server_memory_tag: bool = False,
     enable_file_tag: bool = False,
+    work_context: str = "",
 ) -> str:
     sections = [BASE_PERSONA_PROMPT]
 
@@ -2304,17 +2085,6 @@ def build_system_prompt(
                 "Pengguna saat ini adalah pemilik bot. "
                 "Panggil dia 'Mir' jika natural; jangan mengungkapkan ID atau detail profil internal."
             )
-            if include_private_context:
-                detected_projects = ", ".join(pc_agent.discover_projects()[:12]) or "C:\\za"
-                sections.append(
-                    "Kemampuan Akses PC & Build Lokal (KHUSUS OWNER MIR):\n"
-                    "- Kamu berjalan lokal di PC Windows milik Mir dan MEMILIKI kemampuan akses PC serta build/edit/analisa kode proyek sendiri di dalam workspace `C:\\za` (terintegrasi dengan Antigravity CLI `agy`).\n"
-                    "- JANGAN pernah mengklaim bahwa kamu tidak bisa mengakses komputer lokal, tidak bisa membuka proyek, atau tidak bisa melakukan build sendiri.\n"
-                    f"- Proyek yang tersedia di workspace saat ini: {detected_projects}.\n"
-                    "- Cara Mir memicunya: di DM cukup ketik perintah natural yang menyebut aksi + nama proyek (mis. 'cek status pc', 'cek kuota agy', 'buka discord-gemini-bot dan rangkum fiturnya', 'perbaiki X di nama-proyek lalu build'), sedangkan di server lewat slash command `/pc`, `/build`, atau `/kuota` (ephemeral).\n"
-                    "- Untuk aksi edit, build, atau perintah terminal berisiko, sistem otomatis meminta persetujuan Mir lewat tombol Konfirmasi (✅ Jalankan / ❌ Batal) dan memblokir file rahasia (`.env`) serta perintah sistem berbahaya.\n"
-                    "- Jika pesan saat ini masuk sebagai obrolan biasa (belum memicu pembacaan file lokal), tetap jujur bahwa kamu belum membuka isi filenya pada giliran ini—jangan mengarang isi kode—dan beri tahu Mir cukup sebutkan nama proyek & aksinya (atau pakai `/pc` / `/build`) agar kamu langsung mengeksekusinya."
-                )
         else:
             sections.append(
                 "IDENTITAS PENTING: Pengguna saat ini adalah anggota Discord yang terpisah dari pemilik bot. "
@@ -2366,11 +2136,11 @@ def build_system_prompt(
             f"{channel_context}"
         )
 
-    if research_context:
-        sections.append(f"Konteks riset / isi tautan URL yang dibaca:\n{research_context}")
+    if work_context:
+        sections.append(work_context)
 
-    if web_search_context:
-        sections.append(f"Referensi hasil pencarian internet terkini:\n{web_search_context}")
+    if link_context:
+        sections.append(f"Isi tautan yang dibaca:\n{link_context}")
 
     if enable_memory_tag:
         sections.append(
@@ -2474,15 +2244,11 @@ def _model_priority_rank(model_name: str) -> int:
     return 99
 
 
-def _iter_candidate_targets(
-    gemini_only: Optional[bool] = None,
-    allow_claude: bool = True,
-) -> list[tuple[int, object, str]]:
+def _iter_candidate_targets(allow_claude: bool = True) -> list[tuple[int, object, str]]:
     """Claude dulu (hanya untuk permintaan pemilik bot), lalu Gemini sebagai cadangan."""
-    targets = _iter_gemini_targets(gemini_only)
+    targets = _iter_gemini_targets()
     if (
         allow_claude
-        and gemini_only is not False
         and claude_is_primary()
         and _get_pair_cooldown_remaining(CLAUDE_KEY_INDEX, CLAUDE_MODEL) <= 0
     ):
@@ -2490,23 +2256,12 @@ def _iter_candidate_targets(
     return targets
 
 
-def _iter_gemini_targets(
-    gemini_only: Optional[bool] = None,
-) -> list[tuple[int, object, str]]:
+def _iter_gemini_targets() -> list[tuple[int, object, str]]:
     if not AI_CLIENTS:
         return []
 
-    models = [
-        m for m in FALLBACK_MODELS
-        if gemini_only is None
-        or (gemini_only is True and not m.lower().startswith("gemma-"))
-        or (gemini_only is False and m.lower().startswith("gemma-"))
-    ]
-    if not models:
-        return []
-
-    primary_models = [m for m in models if _model_priority_rank(m) <= PRIMARY_TIER_MAX_RANK]
-    secondary_models = [m for m in models if _model_priority_rank(m) > PRIMARY_TIER_MAX_RANK]
+    primary_models = [m for m in FALLBACK_MODELS if _model_priority_rank(m) <= PRIMARY_TIER_MAX_RANK]
+    secondary_models = [m for m in FALLBACK_MODELS if _model_priority_rank(m) > PRIMARY_TIER_MAX_RANK]
 
     now = time.monotonic()
     ready: list[tuple[int, genai.Client, str]] = []
@@ -2529,50 +2284,27 @@ def _iter_gemini_targets(
     return [(key_idx, client, model_name) for _, key_idx, client, model_name in cooling]
 
 
-def _collect_grounding_sources(response_obj, collected: list[tuple[str, str]]) -> None:
-    candidates = getattr(response_obj, "candidates", None) or []
-    seen_uris = {uri for _, uri in collected}
-    for cand in candidates:
-        gm = getattr(cand, "grounding_metadata", None)
-        if not gm:
-            continue
-        chunks = getattr(gm, "grounding_chunks", None) or []
-        for chunk in chunks:
-            web = getattr(chunk, "web", None)
-            if not web:
-                continue
-            uri = str(getattr(web, "uri", "") or "").strip()
-            title = str(getattr(web, "title", "") or "").strip() or uri
-            if uri and uri not in seen_uris:
-                seen_uris.add(uri)
-                collected.append((title, uri))
-                if len(collected) >= 5:
-                    return
-
-
 def prepare_payload(
     model_name: str,
     base_contents: list[types.Content],
     user_id: Optional[int] = None,
     user_display_name: str = "",
     server_fallback: str = "",
-    research_context: str = "",
-    web_search_context: str = "",
+    link_context: str = "",
     enable_memory_tag: bool = False,
     enable_plan_tag: bool = False,
-    enable_google_search: bool = False,
     include_private_context: bool = False,
     additional_system_instruction: str = "",
     server_memory_context: str = "",
     channel_context: str = "",
     enable_server_memory_tag: bool = False,
     enable_file_tag: bool = False,
+    work_context: str = "",
 ) -> tuple[list[types.Content], types.GenerateContentConfig]:
     sys_prompt = build_system_prompt(
         user_id=user_id,
         server_fallback=server_fallback,
-        research_context=research_context,
-        web_search_context=web_search_context,
+        link_context=link_context,
         enable_memory_tag=enable_memory_tag,
         enable_plan_tag=enable_plan_tag,
         include_private_context=include_private_context,
@@ -2581,6 +2313,7 @@ def prepare_payload(
         channel_context=channel_context,
         enable_server_memory_tag=enable_server_memory_tag,
         enable_file_tag=enable_file_tag,
+        work_context=work_context,
     )
 
     is_gemma = model_name.lower().startswith("gemma-")
@@ -2595,19 +2328,12 @@ def prepare_payload(
             )
         cloned_contents.append(types.Content(role=content.role, parts=parts_copy))
 
-    tools_list = (
-        [types.Tool(google_search=types.GoogleSearch())]
-        if (enable_google_search and not is_gemma)
-        else None
-    )
-
     if is_gemma:
         config = types.GenerateContentConfig(temperature=0.7)
     else:
         config = types.GenerateContentConfig(
             system_instruction=sys_prompt,
             temperature=0.7,
-            tools=tools_list,
         )
 
     return cloned_contents, config
@@ -2706,7 +2432,7 @@ def render_dm_review_message(pending: PendingDMReply) -> str:
 
 
 async def generate_one_shot(
-    prompt: str, enable_google_search: bool = False, system_instruction: str = ""
+    prompt: str, system_instruction: str = ""
 ) -> str:
     if not AI_CLIENTS and CLAUDE_CLIENT is None:
         raise RuntimeError(NO_AI_MESSAGE)
@@ -2720,7 +2446,6 @@ async def generate_one_shot(
         req_contents, req_config = prepare_payload(
             model_name,
             base_contents,
-            enable_google_search=enable_google_search,
         )
         if system_instruction and not model_name.lower().startswith("gemma-"):
             req_config.system_instruction = system_instruction
@@ -2767,47 +2492,27 @@ async def generate_dm_reply(
     user_id: int,
     user_display_name: str,
     server_fallback: str = "",
-    research_context: str = "",
-    web_search_context: str = "",
-    enable_google_search: bool = False,
-    research_topic: str = "",
+    link_context: str = "",
 ) -> str:
     if not AI_CLIENTS and CLAUDE_CLIENT is None:
         raise RuntimeError(NO_AI_MESSAGE)
 
     enable_memory_tag = wants_memory_save(raw_prompt_text)
     enable_plan_tag = wants_plan_update(user_id, raw_prompt_text)
-    effective_research_context = research_context
-    fallback_search_checked = False
     attempt_notes: list[str] = []
     # Lawan bicaranya bukan pemilik bot, jadi tidak lewat langganan Claude.
     targets = _iter_candidate_targets(allow_claude=False)
 
     for key_idx, client, model_name in targets:
-        is_gemma = model_name.lower().startswith("gemma-")
-        if enable_google_search and is_gemma and not fallback_search_checked:
-            fallback_search_checked = True
-            if not effective_research_context and research_topic:
-                effective_research_context = await build_deep_research_context(
-                    research_topic
-                )
-                if not effective_research_context.strip():
-                    effective_research_context = (
-                        "[Pencarian web langsung gagal. Jelaskan jika informasi "
-                        "terbaru tidak dapat diverifikasi.]"
-                    )
-
         request_contents, request_config = prepare_payload(
             model_name,
             base_contents,
             user_id=user_id,
             user_display_name=user_display_name,
             server_fallback=server_fallback,
-            research_context=effective_research_context,
-            web_search_context=web_search_context,
+            link_context=link_context,
             enable_memory_tag=enable_memory_tag,
             enable_plan_tag=enable_plan_tag,
-            enable_google_search=enable_google_search,
             include_private_context=True,
             additional_system_instruction=DM_REPLY_SYSTEM_INSTRUCTION,
         )
@@ -3041,10 +2746,7 @@ async def generate_and_stream(
     user_id: Optional[int] = None,
     user_display_name: str = "",
     server_fallback: str = "",
-    research_context: str = "",
-    web_search_context: str = "",
-    enable_google_search: bool = False,
-    research_topic: str = "",
+    link_context: str = "",
     allowed_user_ids: Optional[set[int]] = None,
     allowed_mentions: Optional[discord.AllowedMentions] = None,
     include_private_context: bool = False,
@@ -3066,35 +2768,19 @@ async def generate_and_stream(
         else ""
     )
     enable_server_memory_tag = use_server_memory and user_id is not None
+    work_ctx = work_context_for(user_id, raw_prompt_text)
 
     full_text = ""
     sent_msg: Optional[discord.Message] = None
     last_edit = 0.0
     succeeded = False
     attempt_notes: list[str] = []
-    grounding_sources: list[tuple[str, str]] = []
-    fallback_search_checked = False
-    effective_research_ctx = research_context
 
     targets = _iter_candidate_targets(
         allow_claude=user_id is not None and user_id == get_configured_owner_id()
     )
 
     for key_idx, client, model_name in targets:
-        is_gemma = model_name.lower().startswith("gemma-")
-
-        if enable_google_search and is_gemma and not fallback_search_checked:
-            fallback_search_checked = True
-            if not effective_research_ctx and research_topic:
-                scraped_ctx = await build_deep_research_context(research_topic)
-                if scraped_ctx.strip():
-                    effective_research_ctx = scraped_ctx
-                else:
-                    effective_research_ctx = (
-                        "[Catatan Sistem: Pencarian web langsung gagal/diblokir dan kuota model Gemini Search "
-                        "sedang habis. Jawablah sejujurnya dari pengetahuan internal dan beri tahu pengguna "
-                        "jika data terbaru tidak bisa diverifikasi dari internet saat ini.]"
-                    )
 
         req_contents, req_config = prepare_payload(
             model_name,
@@ -3102,16 +2788,15 @@ async def generate_and_stream(
             user_id=user_id,
             user_display_name=user_display_name,
             server_fallback=server_fallback,
-            research_context=effective_research_ctx,
-            web_search_context=web_search_context,
+            link_context=link_context,
             enable_memory_tag=enable_memory_tag,
             enable_plan_tag=enable_plan_tag,
-            enable_google_search=enable_google_search,
             include_private_context=include_private_context,
             server_memory_context=server_memory_ctx,
             channel_context=channel_context,
             enable_server_memory_tag=enable_server_memory_tag,
             enable_file_tag=enable_file_tag,
+            work_context=work_ctx,
         )
         for attempt in range(2):
             request_usage: dict[str, int] = {}
@@ -3127,7 +2812,6 @@ async def generate_and_stream(
 
                 async for chunk in stream:
                     request_usage.update(_extract_token_usage(chunk))
-                    _collect_grounding_sources(chunk, grounding_sources)
                     if not chunk.text:
                         continue
                     full_text += chunk.text
@@ -3178,7 +2862,6 @@ async def generate_and_stream(
 
                 if is_overloaded and sent_msg is None and attempt == 0:
                     full_text = ""
-                    grounding_sources.clear()
                     await asyncio.sleep(1.5)
                     continue
 
@@ -3188,7 +2871,6 @@ async def generate_and_stream(
                         f"`{model_name}` ({key_label(key_idx)}): {summarize_short_error(api_err)}"
                     )
                     full_text = ""
-                    grounding_sources.clear()
                     break
                 full_text = (
                     full_text.rstrip()
@@ -3219,10 +2901,6 @@ async def generate_and_stream(
         names = ", ".join(f"`{fname}`" for fname, _ in generated_files)
         cleaned_text = f"Ini file yang kamu minta: {names}."
     cleaned_text = render_explicit_user_mentions(cleaned_text, allowed_user_ids)
-
-    if grounding_sources:
-        src_lines = "\n".join(f"• [{title}](<{uri}>)" for title, uri in grounding_sources[:5])
-        cleaned_text = f"{cleaned_text}\n\n**Sumber Referensi:**\n{src_lines}"
 
     if saved_notes:
         if include_private_context:
@@ -4286,29 +3964,6 @@ class YukinoshitaBot(discord.Client):
             await asyncio.sleep(PEER_BOT_REPLY_DELAY_SEC)
 
         raw_prompt = re.sub(rf"<@!?{self.user.id}>", "", message.content).strip()
-        if owner_id is not None and message.author.id == owner_id and raw_prompt:
-            deep_topic = pc_agent.extract_deep_research_topic(raw_prompt)
-            if deep_topic:
-                await _run_yukinoshita_deep_research_reply(
-                    topic=deep_topic,
-                    user_id=message.author.id,
-                    user_display_name=message.author.display_name,
-                    send_initial=lambda txt: message.reply(
-                        txt,
-                        mention_author=False,
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    ),
-                    send_followup=lambda txt: message.channel.send(
-                        txt,
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    ),
-                    server_fallback=get_server_context(message.guild.id) if message.guild else "",
-                    include_private_context=is_dm,
-                )
-                return
-        if is_owner_dm and raw_prompt and owner_id is not None:
-            if await _handle_owner_dm_pc_request(message, owner_id, raw_prompt):
-                return
         if (
             is_music_topic_thread
             and is_mentioned
@@ -4452,16 +4107,6 @@ class YukinoshitaBot(discord.Client):
             if named_member_hint:
                 server_fb = "\n\n".join(part for part in (server_fb, named_member_hint) if part)
         has_urls = bool(extract_urls(combined_prompt))
-        is_genre_overview = (
-            music_topic_request is not None and music_topic_request[0] == "genre"
-        )
-        wants_search = is_genre_overview or needs_web_search(raw_prompt or combined_prompt)
-        research_topic = (
-            music_topic_request[1]
-            if is_genre_overview and music_topic_request is not None
-            else raw_prompt or combined_prompt
-        )
-
         image_search_query = (
             extract_image_search_query(raw_prompt)
             if (raw_prompt and not all_attachments)
@@ -4486,14 +4131,14 @@ class YukinoshitaBot(discord.Client):
             else asyncio.sleep(0, result=[])
         )
         if has_urls:
-            research_ctx, base_contents, channel_ctx, found_web_images = await asyncio.gather(
+            link_ctx, base_contents, channel_ctx, found_web_images = await asyncio.gather(
                 fetch_urls_context(combined_prompt),
                 contents_coro,
                 channel_ctx_coro,
                 image_search_coro,
             )
         else:
-            research_ctx = ""
+            link_ctx = ""
             base_contents, channel_ctx, found_web_images = await asyncio.gather(
                 contents_coro,
                 channel_ctx_coro,
@@ -4508,7 +4153,7 @@ class YukinoshitaBot(discord.Client):
                 "JANGAN menulis teks '[Lampiran: ...]' atau nama file apa pun di jawabanmu, "
                 "serta jangan menolak; cukup berikan komentar singkat 1-2 kalimat yang natural.]"
             )
-            research_ctx = f"{research_ctx}\n\n{img_note}".strip() if research_ctx else img_note
+            link_ctx = f"{link_ctx}\n\n{img_note}".strip() if link_ctx else img_note
 
         async with response_channel.typing():
             try:
@@ -4529,9 +4174,7 @@ class YukinoshitaBot(discord.Client):
                         if is_peer_bot
                         else server_fb
                     ),
-                        research_context=research_ctx,
-                        enable_google_search=wants_search,
-                        research_topic=research_topic,
+                        link_context=link_ctx,
                     )
                     if is_automatic_dm:
                         await self._send_dm_reply_directly(
@@ -4599,9 +4242,7 @@ class YukinoshitaBot(discord.Client):
                         if is_peer_bot
                         else server_fb
                     ),
-                    research_context=research_ctx,
-                    enable_google_search=wants_search,
-                    research_topic=research_topic,
+                    link_context=link_ctx,
                     include_private_context=is_dm,
                     guild_id=message.guild.id if message.guild else None,
                     guild_obj=message.guild,
@@ -5245,7 +4886,6 @@ async def slash_tanya(interaction: discord.Interaction, pertanyaan: str):
     channel_id = interaction.channel_id or 0
     user_id = interaction.user.id
     has_urls = bool(extract_urls(pertanyaan))
-    wants_search = needs_web_search(pertanyaan)
 
     contents_coro = bot.build_conversation_contents(
         channel_id=channel_id,
@@ -5253,12 +4893,12 @@ async def slash_tanya(interaction: discord.Interaction, pertanyaan: str):
         prompt_text=pertanyaan,
     )
     if has_urls:
-        research_ctx, base_contents = await asyncio.gather(
+        link_ctx, base_contents = await asyncio.gather(
             fetch_urls_context(pertanyaan),
             contents_coro,
         )
     else:
-        research_ctx = ""
+        link_ctx = ""
         base_contents = await contents_coro
 
     try:
@@ -5277,9 +4917,7 @@ async def slash_tanya(interaction: discord.Interaction, pertanyaan: str):
             user_id=user_id,
             user_display_name=interaction.user.display_name,
             server_fallback=server_fb,
-            research_context=research_ctx,
-            enable_google_search=wants_search,
-            research_topic=pertanyaan,
+            link_context=link_ctx,
             include_private_context=(interaction.guild_id is None),
             guild_id=interaction.guild_id,
             send_files=lambda files: interaction.followup.send(files=files),
@@ -5289,69 +4927,6 @@ async def slash_tanya(interaction: discord.Interaction, pertanyaan: str):
             user_id,
             "user",
             pertanyaan,
-            discord_message_id=str(interaction.id),
-        )
-        bot.append_history(
-            channel_id,
-            user_id,
-            "model",
-            reply_text,
-            discord_message_id=(
-                sent_reply_message_ids[0] if sent_reply_message_ids else None
-            ),
-        )
-    except Exception as e:
-        await interaction.followup.send(f"⚠️ {e}")
-
-
-@bot.tree.command(name="riset", description="Lakukan pencarian web & sintesis informasi mendalam")
-@app_commands.describe(topik="Topik atau pertanyaan yang ingin diriset dari internet")
-async def slash_riset(interaction: discord.Interaction, topik: str):
-    await interaction.response.defer()
-
-    server_fb = get_server_context(interaction.guild_id)
-    research_ctx = (
-        await fetch_urls_context(topik)
-        if extract_urls(topik)
-        else await build_deep_research_context(topik)
-    )
-    channel_id = interaction.channel_id or 0
-    user_id = interaction.user.id
-
-    prompt = (
-        f"Lakukan riset, verifikasi fakta terbaru lewat pencarian internet, dan susun rangkuman "
-        f"komprehensif yang terstruktur mengenai topik berikut:\n{topik}"
-    )
-    base_contents = [types.Content(role="user", parts=[types.Part.from_text(text=prompt)])]
-
-    try:
-        sent_reply_message_ids: list[str] = []
-
-        async def send_initial_and_track(text: str):
-            sent_message = await interaction.followup.send(text, wait=True)
-            sent_reply_message_ids.append(str(sent_message.id))
-            return sent_message
-
-        reply_text = await generate_and_stream(
-            base_contents=base_contents,
-            send_initial=send_initial_and_track,
-            send_followup=lambda txt: interaction.followup.send(txt, wait=True),
-            raw_prompt_text=prompt,
-            user_id=user_id,
-            user_display_name=interaction.user.display_name,
-            server_fallback=server_fb,
-            research_context=research_ctx,
-            enable_google_search=True,
-            research_topic=topik,
-            include_private_context=(interaction.guild_id is None),
-            guild_id=interaction.guild_id,
-            send_files=lambda files: interaction.followup.send(files=files),
-        )
-        bot.append_history(
-            channel_id,
-            user_id,
-            "user",
-            f"/riset {topik}",
             discord_message_id=str(interaction.id),
         )
         bot.append_history(
@@ -5914,6 +5489,7 @@ async def slash_reset(interaction: discord.Interaction):
 async def slash_bantuan(interaction: discord.Interaction):
     help_text = (
         "**📖 Panduan Perintah Yukinoshita**\n\n"
+        "• **Tanya data kerja:** mention aku atau pakai `/tanya`, misal `data screening terbaru`, `revision keychain kemarin`, atau `item 122514 kenapa?`.\n"
         "• **Pilih Mode Plan Harian (0 Token):** `@Yukinoshita full skim` atau `@Yukinoshita full revisi` (atau lewat `/plan`).\n"
         "• **Update Progres Instan (0 Token):** `@Yukinoshita` dengan progres kerja (misal: `Screening 69 item 1 jam @Yukinoshita`, `Audit DB 40 item 2 jam @Yukinoshita`, atau `Arrival CN 15 item 1 jam @Yukinoshita`).\n"
         "• `/plan aksi:Set Channel D2D` — Atur channel tujuan laporan otomatis jam 19:00 WIB.\n"
@@ -5926,720 +5502,12 @@ async def slash_bantuan(interaction: discord.Interaction):
         "• `/dm_mulai_id` dan `/dm_selesai_id` — Mulai atau hentikan percakapan lewat Discord User ID, termasuk user di luar server.\n"
         "• `/rekap_chat user_id` — Lihat ringkasan dan transkrip 50 pesan DM terakhir Yukinoshita dengan user (khusus owner).\n"
         "• `/laporan` — Cetak format `D2D Reza DD/MM` dari tugas yang sudah `✅`.\n"
-        "• `/tanya`, `/riset`, `/riset_dalam`, `/ringkas` — Obrolan, riset web cepat, riset mendalam via agent `agy` (owner), baca URL, dan ringkas dokumen/gambar.\n"
+        "• `/tanya`, `/ringkas` — Obrolan, baca URL, dan ringkas dokumen/gambar.\n"
         "• `/ingat`, `/pelajari`, `/memori` — Kelola memori permanen khusus akunmu.\n"
-        "• `/pc`, `/build` — Akses PC lokal & delegasi build proyek via `agy` (khusus owner di server; di DM owner cukup chat natural).\n"
         "• `/skim` — Saran Checked / Revision untuk figure dan merch di kyou.id (khusus owner, hanya di PC).\n"
         "• `/model`, `/status`, `/reset`, `/matikan` — Cek model, status, reset riwayat chat, atau matikan bot."
     )
     await interaction.response.send_message(help_text, ephemeral=True)
-
-
-# ==============================================================================
-# HYBRID PC ACCESS & AGENTIC BUILD (OWNER-ONLY)
-# ==============================================================================
-_PC_BUILD_LOCK = asyncio.Lock()
-_DEEP_RESEARCH_LOCK = asyncio.Lock()
-
-
-async def _run_yukinoshita_deep_research_reply(
-    topic: str,
-    user_id: int,
-    user_display_name: str,
-    send_initial,
-    send_followup,
-    server_fallback: str = "",
-    include_private_context: bool = True,
-) -> None:
-    """Delegate deep web research to agy (read-only), then have Yukinoshita answer naturally."""
-    if _DEEP_RESEARCH_LOCK.locked():
-        await send_initial(
-            "Sebentar, aku masih menyelesaikan riset mendalam sebelumnya. Coba lagi beberapa saat lagi."
-        )
-        return
-
-    status_msg = await send_initial(
-        "⏳ Sebentar, aku sedang mengumpulkan data dan memverifikasi beberapa sumber dulu..."
-    )
-
-    async with _DEEP_RESEARCH_LOCK:
-        try:
-            res = await pc_agent.run_agy_research(topic, timeout_sec=180)
-        except Exception as error:
-            await status_msg.edit(
-                content=f"Maaf, riset mendalam gagal dijalankan: `{summarize_short_error(error)}`"
-            )
-            return
-
-    dossier = res.stdout.strip() if res.ok and res.stdout.strip() else res.combined_output(4000)
-    if not res.ok and not res.stdout.strip():
-        await status_msg.edit(
-            content=f"Riset mendalam terkendala (exit {res.exit_code}):\n```\n{dossier[:1400]}\n```"
-        )
-        return
-
-    research_instruction = (
-        "Berikut adalah hasil riset mendalam yang baru saja dikumpulkan di belakang layar. "
-        "Sampaikan hasilnya kepada pengguna secara natural dengan gaya bicaramu sendiri sebagai Yukinoshita "
-        "(rapi, analitis, to the point, tanpa menyebut kata 'CLI', 'agent', 'agy', atau 'stdout'). "
-        "Pertahankan fakta, angka, tanggal, dan cantumkan 2-4 sumber utama secara ringkas jika relevan.\n\n"
-        f"[HASIL RISET]\n{dossier[:12000]}"
-    )
-
-    try:
-        system_prompt = build_system_prompt(
-            user_id=user_id,
-            server_fallback=server_fallback,
-            research_context=research_instruction,
-            include_private_context=include_private_context,
-        )
-        prompt_for_yuki = (
-            f"[{user_display_name}]: Tolong jelaskan hasil riset mendalam tentang: {topic}"
-        )
-        final_reply = (
-            await generate_one_shot(prompt_for_yuki, system_instruction=system_prompt)
-        ).strip()
-        if not final_reply:
-            final_reply = dossier
-    except Exception:
-        # Fallback gracefully to the researched dossier itself if Yukinoshita rewrite fails
-        final_reply = dossier
-
-    chunks = split_discord_chunks(final_reply, limit=1950)
-    await status_msg.edit(content=chunks[0])
-    for extra in chunks[1:]:
-        await send_followup(extra)
-
-
-def _format_command_result_message(
-    title: str,
-    result: pc_agent.CommandResult,
-) -> tuple[str, Optional[discord.File]]:
-    status_emoji = "✅" if result.ok else ("⏱️" if result.timed_out else "❌")
-    full_output = result.combined_output(max_chars=120000)
-    short_output = result.combined_output(max_chars=1550)
-    header = (
-        f"{status_emoji} **{title}**\n"
-        f"• Folder: `{result.cwd}` | Exit: `{result.exit_code}` | Durasi: `{result.duration_sec}s`\n"
-        f"```\n{short_output}\n```"
-    )
-    attachment = None
-    if len(full_output) > 1550:
-        attachment = discord.File(
-            io.BytesIO(full_output.encode("utf-8")),
-            filename="pc_output.txt",
-        )
-    return header, attachment
-
-
-class PcActionConfirmView(discord.ui.View):
-    def __init__(
-        self,
-        owner_id: int,
-        action_label: str,
-        runner,
-        timeout: float = 120.0,
-        ephemeral: bool = True,
-    ):
-        super().__init__(timeout=timeout)
-        self.owner_id = owner_id
-        self.action_label = action_label
-        self.runner = runner
-        self.ephemeral = ephemeral
-        self._handled = False
-
-    def _disable_all(self) -> None:
-        for item in self.children:
-            if isinstance(item, discord.ui.Button):
-                item.disabled = True
-
-    @discord.ui.button(label="Jalankan", style=discord.ButtonStyle.success, emoji="✅")
-    async def confirm_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.owner_id:
-            await interaction.response.send_message(
-                "Hanya pemilik bot yang dapat menyetujui aksi PC ini.",
-                ephemeral=True,
-            )
-            return
-        if self._handled:
-            await interaction.response.send_message("Aksi ini sudah diproses.", ephemeral=True)
-            return
-        self._handled = True
-        self._disable_all()
-        await interaction.response.edit_message(
-            content=f"⏳ **Menjalankan {self.action_label}...** Mohon tunggu sebentar.",
-            view=self,
-        )
-        async def _deliver(text: str, file_obj: Optional[discord.File] = None) -> None:
-            kwargs = {
-                "content": text,
-                "ephemeral": self.ephemeral,
-                "allowed_mentions": discord.AllowedMentions.none(),
-            }
-            if file_obj is not None:
-                kwargs["file"] = file_obj
-            try:
-                await interaction.followup.send(**kwargs)
-                return
-            except discord.HTTPException:
-                pass
-            # Fallback to direct channel/DM send if interaction webhook token expired
-            target_channel = interaction.channel
-            if self.ephemeral:
-                try:
-                    target_channel = await interaction.user.create_dm()
-                except discord.HTTPException:
-                    target_channel = None
-            if target_channel is not None:
-                fb_kwargs = {
-                    "content": text,
-                    "allowed_mentions": discord.AllowedMentions.none(),
-                }
-                if file_obj is not None:
-                    try:
-                        file_obj.fp.seek(0)
-                        fb_kwargs["file"] = discord.File(file_obj.fp, filename=file_obj.filename)
-                    except Exception:
-                        pass
-                await target_channel.send(**fb_kwargs)
-
-        try:
-            content, attachment = await self.runner()
-            chunks = split_discord_chunks(content, limit=1900)
-            for idx, chunk in enumerate(chunks):
-                await _deliver(chunk, attachment if idx == 0 else None)
-        except Exception as error:
-            await _deliver(
-                f"❌ Gagal menjalankan {self.action_label}: `{summarize_short_error(error)}`"
-            )
-
-    @discord.ui.button(label="Batal", style=discord.ButtonStyle.danger, emoji="❌")
-    async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.owner_id:
-            await interaction.response.send_message(
-                "Hanya pemilik bot yang dapat membatalkan aksi ini.",
-                ephemeral=True,
-            )
-            return
-        self._handled = True
-        self._disable_all()
-        await interaction.response.edit_message(
-            content=f"🚫 **{self.action_label} dibatalkan.**",
-            view=self,
-        )
-
-
-async def _handle_owner_dm_pc_request(
-    message: discord.Message,
-    owner_id: int,
-    raw_prompt: str,
-) -> bool:
-    """Handle natural-language PC/build requests strictly in Owner DM. Returns True if handled."""
-    intent = pc_agent.parse_natural_pc_request(raw_prompt)
-    if intent is None:
-        return False
-
-    channel = message.channel
-    if intent.action == "usage":
-        async with channel.typing():
-            try:
-                report = await pc_agent.get_agy_usage()
-            except Exception as error:
-                await channel.send(f"❌ Gagal mengambil kuota `agy`: `{error}`")
-                return True
-        await channel.send(report[:1950])
-        return True
-
-    if intent.action == "status":
-        async with channel.typing():
-            try:
-                report = await pc_agent.get_pc_status()
-            except Exception as error:
-                await channel.send(f"❌ Gagal mengambil status PC: `{error}`")
-                return True
-        for chunk in split_discord_chunks(report, limit=1900):
-            await channel.send(chunk)
-        return True
-
-    if intent.action == "list":
-        try:
-            listing = pc_agent.list_workspace_dir(intent.target)
-        except Exception as error:
-            await channel.send(f"❌ {error}")
-            return True
-        await channel.send(listing[:1950])
-        return True
-
-    if intent.action in {"baca", "tail"}:
-        try:
-            content = pc_agent.read_workspace_file(
-                intent.target,
-                max_lines=100,
-                tail=(intent.action == "tail"),
-            )
-        except Exception as error:
-            await channel.send(f"❌ {error}")
-            return True
-        if len(content) <= 1900:
-            await channel.send(content)
-        else:
-            file_obj = discord.File(
-                io.BytesIO(content.encode("utf-8")),
-                filename=f"{Path(intent.target).name}.txt",
-            )
-            await channel.send(
-                f"📄 Isi `{intent.target}` terlalu panjang untuk chat, kulampirkan sebagai file ya.",
-                file=file_obj,
-            )
-        return True
-
-    if intent.action == "jalankan":
-        risk, reason = pc_agent.classify_command_risk(intent.command)
-        if risk == "blocked":
-            await channel.send(f"🛑 **Diblokir:** {reason}")
-            return True
-        try:
-            resolved_cwd = pc_agent.resolve_workspace_path(intent.target)
-        except Exception as error:
-            await channel.send(f"❌ {error}")
-            return True
-
-        if risk == "safe":
-            async with channel.typing():
-                try:
-                    res = await pc_agent.run_powershell_command(intent.command, rel_cwd=intent.target)
-                    msg, att = _format_command_result_message(f"Perintah: `{intent.command}`", res)
-                    kwargs = {"content": msg[:1950]}
-                    if att is not None:
-                        kwargs["file"] = att
-                    await channel.send(**kwargs)
-                except Exception as error:
-                    await channel.send(f"❌ Gagal menjalankan perintah: `{error}`")
-            return True
-
-        async def _run_confirmed():
-            res = await pc_agent.run_powershell_command(intent.command, rel_cwd=intent.target)
-            return _format_command_result_message(f"Perintah: `{intent.command}`", res)
-
-        view = PcActionConfirmView(
-            owner_id=owner_id,
-            action_label="Perintah PowerShell",
-            runner=_run_confirmed,
-            ephemeral=False,
-        )
-        await channel.send(
-            f"⚠️ **Konfirmasi Aksi PC (DM)**\n"
-            f"• **Folder:** `{resolved_cwd}`\n"
-            f"• **Perintah:** `{intent.command}`\n"
-            f"• **Catatan:** {reason}\n\n"
-            "Klik **✅ Jalankan** untuk mengeksekusi atau **❌ Batal**.",
-            view=view,
-        )
-        return True
-
-    if intent.action == "build":
-        agy_bin = pc_agent.find_agy_executable()
-        if not agy_bin:
-            await channel.send("❌ `agy` CLI tidak ditemukan di PC ini.")
-            return True
-        try:
-            project_dir = pc_agent.resolve_workspace_path(intent.target)
-            if not project_dir.exists() or not project_dir.is_dir():
-                raise FileNotFoundError(f"Folder proyek tidak ditemukan: `{project_dir}`")
-        except Exception as error:
-            await channel.send(f"❌ {error}")
-            return True
-
-        if _PC_BUILD_LOCK.locked():
-            await channel.send("⏳ Masih ada proses build lain yang sedang berjalan. Tunggu sebentar ya.")
-            return True
-
-        async def _run_dm_build():
-            async with _PC_BUILD_LOCK:
-                res = await pc_agent.run_agy_build(
-                    task_prompt=intent.task,
-                    project_rel_path=intent.target,
-                    mode=intent.mode,
-                    timeout_sec=480,
-                )
-                return _format_command_result_message(
-                    f"Build `{intent.target}` (mode: {intent.mode})",
-                    res,
-                )
-
-        view = PcActionConfirmView(
-            owner_id=owner_id,
-            action_label=f"Build `{intent.target}`",
-            runner=_run_dm_build,
-            ephemeral=False,
-        )
-        await channel.send(
-            f"🛠️ **Konfirmasi Tugas Build (`agy`)**\n"
-            f"• **Proyek:** `{project_dir}`\n"
-            f"• **Mode:** `{intent.mode}`\n"
-            f"• **Tugas:** {intent.task}\n\n"
-            "Kalau ini memang perintah build (bukan sekadar obrolan), klik **✅ Jalankan** atau **❌ Batal**.",
-            view=view,
-        )
-        return True
-
-    return False
-
-
-async def _project_autocomplete(
-    interaction: discord.Interaction,
-    current: str,
-) -> list[app_commands.Choice[str]]:
-    owner_id = get_configured_owner_id()
-    if owner_id is None or interaction.user.id != owner_id:
-        return []
-    projects = ["."] + pc_agent.discover_projects()
-    q = (current or "").strip().lower()
-    matched = [p for p in projects if not q or q in p.lower()]
-    return [app_commands.Choice(name=p, value=p) for p in matched[:25]]
-
-
-@bot.tree.command(
-    name="pc",
-    description="Akses PC lokal cepat: status, folder, baca file/log, atau jalankan perintah (khusus owner)",
-)
-@app_commands.choices(
-    aksi=[
-        app_commands.Choice(name="Status PC & Proses", value="status"),
-        app_commands.Choice(name="Kuota & Limit agy CLI", value="usage"),
-        app_commands.Choice(name="Lihat Folder", value="list"),
-        app_commands.Choice(name="Baca File (Awal)", value="baca"),
-        app_commands.Choice(name="Baca Log (Akhir / Tail)", value="tail"),
-        app_commands.Choice(name="Jalankan Perintah PowerShell", value="jalankan"),
-    ]
-)
-@app_commands.describe(
-    aksi="Aksi lokal yang ingin dijalankan di PC",
-    target="Path relatif folder/file di dalam C:\\za (opsional, misal: nama-proyek)",
-    perintah="Perintah PowerShell (khusus untuk aksi Jalankan Perintah)",
-)
-@app_commands.autocomplete(target=_project_autocomplete)
-async def slash_pc(
-    interaction: discord.Interaction,
-    aksi: app_commands.Choice[str],
-    target: Optional[str] = None,
-    perintah: Optional[str] = None,
-):
-    owner_id = get_configured_owner_id()
-    if owner_id is None or interaction.user.id != owner_id:
-        await interaction.response.send_message(
-            "Perintah ini hanya bisa dijalankan oleh pemilik bot.",
-            ephemeral=True,
-        )
-        return
-
-    action = aksi.value
-    rel_target = (target or "").strip()
-
-    if action == "usage":
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            report = await pc_agent.get_agy_usage()
-        except Exception as error:
-            await interaction.followup.send(f"❌ Gagal mengambil kuota `agy`: `{error}`", ephemeral=True)
-            return
-        await interaction.followup.send(report[:1950], ephemeral=True)
-        return
-
-    if action == "status":
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            report = await pc_agent.get_pc_status()
-        except Exception as error:
-            await interaction.followup.send(f"❌ Gagal mengambil status PC: `{error}`", ephemeral=True)
-            return
-        for chunk in split_discord_chunks(report, limit=1900):
-            await interaction.followup.send(chunk, ephemeral=True)
-        return
-
-    if action == "list":
-        try:
-            listing = pc_agent.list_workspace_dir(rel_target)
-        except Exception as error:
-            await interaction.response.send_message(f"❌ {error}", ephemeral=True)
-            return
-        await interaction.response.send_message(listing[:1950], ephemeral=True)
-        return
-
-    if action in {"baca", "tail"}:
-        if not rel_target:
-            await interaction.response.send_message(
-                "Isi parameter `target` dengan path file relatif di dalam `C:\\za` (contoh: `nama-proyek/app.js`).",
-                ephemeral=True,
-            )
-            return
-        try:
-            content = pc_agent.read_workspace_file(
-                rel_target,
-                max_lines=100,
-                tail=(action == "tail"),
-            )
-        except Exception as error:
-            await interaction.response.send_message(f"❌ {error}", ephemeral=True)
-            return
-        if len(content) <= 1900:
-            await interaction.response.send_message(content, ephemeral=True)
-        else:
-            file_obj = discord.File(
-                io.BytesIO(content.encode("utf-8")),
-                filename=f"{Path(rel_target).name}.txt",
-            )
-            await interaction.response.send_message(
-                f"📄 Isi `{rel_target}` terlalu panjang untuk chat, terlampir sebagai file.",
-                file=file_obj,
-                ephemeral=True,
-            )
-        return
-
-    if action == "jalankan":
-        cmd = (perintah or "").strip()
-        if not cmd:
-            await interaction.response.send_message(
-                "Isi parameter `perintah` dengan perintah PowerShell yang ingin dijalankan.",
-                ephemeral=True,
-            )
-            return
-
-        risk, reason = pc_agent.classify_command_risk(cmd)
-        if risk == "blocked":
-            await interaction.response.send_message(f"🛑 **Diblokir:** {reason}", ephemeral=True)
-            return
-
-        try:
-            resolved_cwd = pc_agent.resolve_workspace_path(rel_target)
-        except Exception as error:
-            await interaction.response.send_message(f"❌ {error}", ephemeral=True)
-            return
-
-        if risk == "safe":
-            await interaction.response.defer(ephemeral=True, thinking=True)
-            try:
-                res = await pc_agent.run_powershell_command(cmd, rel_cwd=rel_target)
-                msg, att = _format_command_result_message(f"Perintah: `{cmd}`", res)
-                kwargs = {"content": msg[:1950], "ephemeral": True}
-                if att is not None:
-                    kwargs["file"] = att
-                await interaction.followup.send(**kwargs)
-            except Exception as error:
-                await interaction.followup.send(f"❌ Gagal menjalankan perintah: `{error}`", ephemeral=True)
-            return
-
-        async def _run_confirmed():
-            res = await pc_agent.run_powershell_command(cmd, rel_cwd=rel_target)
-            return _format_command_result_message(f"Perintah: `{cmd}`", res)
-
-        view = PcActionConfirmView(
-            owner_id=owner_id,
-            action_label="Perintah PowerShell",
-            runner=_run_confirmed,
-        )
-        await interaction.response.send_message(
-            f"⚠️ **Konfirmasi Aksi PC**\n"
-            f"• **Folder:** `{resolved_cwd}`\n"
-            f"• **Perintah:** `{cmd}`\n"
-            f"• **Catatan:** {reason}\n\n"
-            "Klik **✅ Jalankan** untuk mengeksekusi atau **❌ Batal**.",
-            view=view,
-            ephemeral=True,
-        )
-
-
-@bot.tree.command(
-    name="riset_dalam",
-    description="Riset mendalam di belakang layar via agent agy lalu dijawab natural oleh Yukinoshita (khusus owner)",
-)
-@app_commands.describe(
-    topik="Topik atau pertanyaan yang ingin diriset secara mendalam",
-    privat="Jika True, jawaban hanya terlihat olehmu (ephemeral)",
-)
-async def slash_riset_dalam(
-    interaction: discord.Interaction,
-    topik: str,
-    privat: bool = False,
-):
-    owner_id = get_configured_owner_id()
-    if owner_id is None or interaction.user.id != owner_id:
-        await interaction.response.send_message(
-            "Perintah ini hanya bisa dijalankan oleh pemilik bot.",
-            ephemeral=True,
-        )
-        return
-
-    await interaction.response.defer(ephemeral=privat, thinking=True)
-    if _DEEP_RESEARCH_LOCK.locked():
-        await interaction.followup.send(
-            "Sebentar, aku masih menyelesaikan riset mendalam sebelumnya.",
-            ephemeral=privat,
-        )
-        return
-
-    async with _DEEP_RESEARCH_LOCK:
-        try:
-            res = await pc_agent.run_agy_research(topik, timeout_sec=180)
-        except Exception as error:
-            await interaction.followup.send(
-                f"Maaf, riset mendalam gagal dijalankan: `{summarize_short_error(error)}`",
-                ephemeral=privat,
-            )
-            return
-
-    dossier = res.stdout.strip() if res.ok and res.stdout.strip() else res.combined_output(4000)
-    if not res.ok and not res.stdout.strip():
-        await interaction.followup.send(
-            f"Riset mendalam terkendala (exit {res.exit_code}):\n```\n{dossier[:1400]}\n```",
-            ephemeral=privat,
-        )
-        return
-
-    research_instruction = (
-        "Berikut adalah hasil riset mendalam yang baru saja dikumpulkan di belakang layar. "
-        "Sampaikan hasilnya kepada pengguna secara natural dengan gaya bicaramu sendiri sebagai Yukinoshita "
-        "(rapi, analitis, to the point, tanpa menyebut kata 'CLI', 'agent', 'agy', atau 'stdout'). "
-        "Pertahankan fakta, angka, tanggal, dan cantumkan 2-4 sumber utama secara ringkas jika relevan.\n\n"
-        f"[HASIL RISET]\n{dossier[:12000]}"
-    )
-
-    try:
-        system_prompt = build_system_prompt(
-            user_id=interaction.user.id,
-            server_fallback=get_server_context(interaction.guild.id) if interaction.guild else "",
-            research_context=research_instruction,
-            include_private_context=privat or isinstance(interaction.channel, discord.DMChannel),
-        )
-        final_reply = (
-            await generate_one_shot(
-                f"[{interaction.user.display_name}]: Tolong jelaskan hasil riset mendalam tentang: {topik}",
-                system_instruction=system_prompt,
-            )
-        ).strip()
-        if not final_reply:
-            final_reply = dossier
-    except Exception:
-        final_reply = dossier
-
-    for chunk in split_discord_chunks(final_reply, limit=1950):
-        try:
-            await interaction.followup.send(
-                chunk,
-                ephemeral=privat,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        except discord.HTTPException:
-            if not privat and interaction.channel is not None:
-                await interaction.channel.send(
-                    chunk,
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-
-
-@bot.tree.command(
-    name="kuota",
-    description="Lihat sisa weekly & 5-hour limit agent agy CLI (khusus owner)",
-)
-async def slash_kuota(interaction: discord.Interaction):
-    owner_id = get_configured_owner_id()
-    if owner_id is None or interaction.user.id != owner_id:
-        await interaction.response.send_message(
-            "Perintah ini hanya bisa dijalankan oleh pemilik bot.",
-            ephemeral=True,
-        )
-        return
-    await interaction.response.defer(ephemeral=True, thinking=True)
-    try:
-        report = await pc_agent.get_agy_usage()
-    except Exception as error:
-        await interaction.followup.send(f"❌ Gagal mengambil kuota `agy`: `{error}`", ephemeral=True)
-        return
-    await interaction.followup.send(report[:1950], ephemeral=True)
-
-
-@bot.tree.command(
-    name="build",
-    description="Minta Yukinoshita membangun/mengedit proyek di PC lewat Antigravity CLI (khusus owner)",
-)
-@app_commands.choices(
-    mode=[
-        app_commands.Choice(name="Auto (Edit, Test & Build)", value="auto"),
-        app_commands.Choice(name="Accept Edits", value="accept-edits"),
-        app_commands.Choice(name="Plan Only (Rencana Saja)", value="plan"),
-    ]
-)
-@app_commands.describe(
-    proyek="Nama folder proyek di dalam C:\\za (misal: discord-gemini-bot)",
-    tugas="Instruksi lengkap apa yang ingin diubah, dites, atau di-build",
-    mode="Mode eksekusi agy CLI (default: Auto)",
-)
-@app_commands.autocomplete(proyek=_project_autocomplete)
-async def slash_build(
-    interaction: discord.Interaction,
-    proyek: str,
-    tugas: str,
-    mode: Optional[app_commands.Choice[str]] = None,
-):
-    owner_id = get_configured_owner_id()
-    if owner_id is None or interaction.user.id != owner_id:
-        await interaction.response.send_message(
-            "Perintah ini hanya bisa dijalankan oleh pemilik bot.",
-            ephemeral=True,
-        )
-        return
-
-    chosen_mode = mode.value if mode else "auto"
-    agy_bin = pc_agent.find_agy_executable()
-    if not agy_bin:
-        await interaction.response.send_message(
-            "❌ `agy` CLI tidak ditemukan di PC ini. Pastikan Antigravity CLI terpasang.",
-            ephemeral=True,
-        )
-        return
-
-    try:
-        project_dir = pc_agent.resolve_workspace_path(proyek)
-        if not project_dir.exists() or not project_dir.is_dir():
-            raise FileNotFoundError(f"Folder proyek tidak ditemukan: `{project_dir}`")
-    except Exception as error:
-        await interaction.response.send_message(f"❌ {error}", ephemeral=True)
-        return
-
-    if _PC_BUILD_LOCK.locked():
-        await interaction.response.send_message(
-            "⏳ Saat ini masih ada proses `/build` lain yang sedang berjalan. Tunggu sampai selesai ya.",
-            ephemeral=True,
-        )
-        return
-
-    async def _run_build():
-        async with _PC_BUILD_LOCK:
-            res = await pc_agent.run_agy_build(
-                task_prompt=tugas,
-                project_rel_path=proyek,
-                mode=chosen_mode,
-                timeout_sec=480,
-            )
-            return _format_command_result_message(
-                f"Build `{proyek}` (mode: {chosen_mode})",
-                res,
-            )
-
-    view = PcActionConfirmView(
-        owner_id=owner_id,
-        action_label=f"Build `{proyek}`",
-        runner=_run_build,
-    )
-    await interaction.response.send_message(
-        f"🛠️ **Konfirmasi Tugas Build Yukinoshita (`agy`)**\n"
-        f"• **Proyek:** `{project_dir}`\n"
-        f"• **Mode:** `{chosen_mode}`\n"
-        f"• **Tugas:** {tugas}\n\n"
-        "Klik **✅ Jalankan** untuk mulai build di PC lokal, atau **❌ Batal**.",
-        view=view,
-        ephemeral=True,
-    )
 
 
 @bot.tree.command(name="skim", description="Bantu skim kyou.id: beri saran Checked / Revision (khusus owner)")

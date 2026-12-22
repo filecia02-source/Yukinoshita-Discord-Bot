@@ -49,6 +49,24 @@ class D2DSkimTests(unittest.TestCase):
         self.assertEqual(yukinoshita.d2d_done_lines(7, {"mode": "", "tasks": []}), [])
         self.assertEqual(yukinoshita.d2d_done_lines(42, {"mode": "full_revisi", "tasks": []}), [])
 
+    def test_asking_for_data_is_not_a_progress_report(self) -> None:
+        with patch.object(yukinoshita, "apply_plan_commands") as apply:
+            for text in ("screening berapa item hari ini", "minta data screening terbaru", "skim image kemarin mana aja"):
+                self.assertIsNone(yukinoshita.try_instant_plan_update(42, text))
+                self.assertFalse(yukinoshita.wants_plan_update(42, text))
+            apply.assert_not_called()
+        self.assertTrue(yukinoshita.wants_plan_update(42, "screening 69 item 1 jam"))
+
+    def test_chat_gets_work_data_for_owner_only(self) -> None:
+        self.assertEqual(yukinoshita.work_context_for(7, "data screening"), "")
+        self.assertEqual(yukinoshita.work_context_for(None, "data screening"), "")
+        with patch.object(yukinoshita, "format_plan_display", return_value="PLAN"):
+            context = yukinoshita.work_context_for(42, "data screening")
+        self.assertIn("Screening 2, Skim Image 1", context)
+        self.assertIn("/skim", context)
+        self.assertNotIn("/riset", context)
+        self.assertIn(context, yukinoshita.build_system_prompt(user_id=42, include_private_context=False, work_context=context))
+
     def test_marks_after_report_go_to_next_report(self) -> None:
         yukinoshita.mark_d2d_reported(42)
         self.assertEqual(self.store.count_marks(*self.store.d2d_window()), {"checked": 0, "revision": 0})
