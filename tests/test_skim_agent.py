@@ -2,6 +2,7 @@ import asyncio
 import io
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -406,6 +407,13 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             async with anonymous.get("http://127.0.0.1:47899/skim/status") as response:
                 self.assertEqual(response.status, 403)
         self.assertEqual(await self.post("label", {"itemId": "1", "status": "hapus"}), 400)
+
+    async def test_late_mark_keeps_its_time(self) -> None:
+        when = (datetime.now(skim.WIB) - timedelta(hours=2)).isoformat(timespec="seconds")
+        self.assertEqual(await self.post("label", {"itemId": 5, "status": "checked", "markedAt": when}), 200)
+        self.assertEqual(self.store.count_marks("2000", when)["checked"], 1)
+        for bad in ("2099-01-01T00:00:00Z", "tadi"):
+            self.assertEqual(await self.post("label", {"itemId": 5, "status": "checked", "markedAt": bad}), 400)
 
     async def test_dashboard_numbers_are_stored(self) -> None:
         page = "Hari ini · Screening 89% dari target hari ini Barang ditandai 576 · target ±721"

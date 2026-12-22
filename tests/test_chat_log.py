@@ -3,7 +3,12 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
+import discord
+
+from yukinoshita_bot import chat_log
 from yukinoshita_bot.chat_log import ChatLogMessage, ChatLogStore
 from yukinoshita_bot.bot import strip_source_footer
 
@@ -58,6 +63,25 @@ class ChatLogStoreTests(unittest.TestCase):
         self.assertEqual(row[0], 1)
         self.assertEqual(row[1], answer)
         self.assertEqual(strip_source_footer(answer), "Jawaban utama.")
+
+
+class ImportArchivedThreadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_forbidden_archive_does_not_stop_import(self) -> None:
+        async def denied(**_):
+            raise discord.Forbidden(MagicMock(status=403, reason="x"), "x")
+            yield
+
+        async def empty(**_):
+            return
+            yield
+
+        channel = SimpleNamespace(id=1, history=empty, archived_threads=denied)
+        guild = SimpleNamespace(channels=[channel], threads=[])
+        client = SimpleNamespace(user=SimpleNamespace(id=9), guilds=[guild], private_channels=[])
+        store = MagicMock()
+        store.return_value.__enter__.return_value.add_many.return_value = 0
+        with patch.object(chat_log, "ChatLogStore", store):
+            self.assertEqual(await chat_log.import_discord_history(client), (0, 2))
 
 
 if __name__ == "__main__":

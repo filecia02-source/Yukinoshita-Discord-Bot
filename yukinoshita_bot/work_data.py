@@ -57,7 +57,7 @@ Pengguna ini pemilik datanya, jadi boleh dibagikan kepadanya, termasuk di server
 - "Tanda" = keputusan pengguna di kyou.id. "Saran" = penilaian Yukinoshita yang belum tentu disetujui.
 - Progress, target, pace, dan KPI hari ini: pakai [KPI IMAGE REVIEW], angka resmi dari team.kyou.id. Sebutkan jam datanya kalau ada tanda ⚠️.
 - KPI hari lain, minggu ini, atau bulan ini: pakai [RIWAYAT KPI]. Hari yang tidak ada di situ berarti tidak tercatat, bukan nol.
-- Angka KPI dan hitungan D2D boleh berbeda: KPI menghitung semua tanda hari ini, D2D menghitung sejak laporan terakhir dan hanya yang tercatat extension.
+- Angka KPI dan hitungan D2D boleh berbeda: KPI menghitung tanda hari ini, D2D menghitung sejak laporan terakhir. Rincian per hari dan per kategori hanya memuat tanda yang tercatat extension.
 - Ragu = Yukinoshita tidak yakin dan pengguna yang memutuskan.
 - Alasan Revision: {', '.join(REASONS)}.
 - Kalau diminta data, langsung beri angka dan item yang relevan, sebutkan tanggal atau rentangnya. Tulis item sebagai [ID](<url>) nama.
@@ -214,11 +214,12 @@ def build(store: SkimStore, prompt: str, now: datetime) -> str:
         return kpi + "[DATA SKIM]\nBelum ada item yang dinilai atau ditandai."
     marked = [r for r in rows if r["mark"]]
     waiting = [r for r in rows if not r["mark"] and not r["dismissed"]]
-    since, until = store.d2d_window()
-    window = store.count_marks(since, until)
+    since, _ = store.d2d_window()
+    window = store.d2d_counts()
     lines = [
         f"[DATA SKIM, diambil {now:%Y-%m-%d %H:%M} WIB]",
-        f"Sejak laporan D2D terakhir ({since[:16].replace('T', ' ')}): Screening {window['revision']}, Skim Image {window['checked']}.",
+        f"Sejak laporan D2D terakhir ({since[:16].replace('T', ' ')}): Screening {window['revision']}, Skim Image {window['checked']}."
+        + (f" Termasuk {window['missed']} tanda hari ini dari Image Review yang tidak tercatat extension." if window["missed"] else ""),
         f"Total tersimpan: {len(marked)} item ditandai ({_counts(marked)}).",
         "Belum ditandai: {revision} saran Revision, {checked} saran Checked, {ragu} ragu.".format(
             **{s: sum(r["status"] == s for r in waiting) for s in ("revision", "checked", "ragu")}

@@ -853,12 +853,15 @@ class SkimStore:
             ).fetchall()
 
     def save_label(
-        self, item_id: int, status: str, reasons: list[str], source: str = "sendiri"
+        self, item_id: int, status: str, reasons: list[str], source: str = "sendiri", at: str = ""
     ) -> None:
+        """`at` untuk tanda susulan dari extension. Tanda yang lebih baru tidak ditimpa."""
         with self._connect() as db:
             db.execute(
-                "INSERT OR REPLACE INTO labels VALUES (?,?,?,?,?)",
-                (item_id, status, json.dumps(reasons), _now(), source),
+                "INSERT INTO labels (item_id, status, reasons, created_at, source) VALUES (?,?,?,?,?)"
+                " ON CONFLICT (item_id) DO UPDATE SET status=excluded.status, reasons=excluded.reasons,"
+                " created_at=excluded.created_at, source=excluded.source WHERE excluded.created_at >= labels.created_at",
+                (item_id, status, json.dumps(reasons), at or _now(), source),
             )
 
     def history(self, limit: int = 5000) -> list[dict]:
@@ -909,6 +912,48 @@ class SkimStore:
         counts = {"checked": 0, "revision": 0}
         counts.update({r["status"]: r["n"] for r in rows if r["status"] in counts})
         return counts
+
+    def d2d_counts(self) -> dict[str, int]:
+        """Tanda untuk laporan D2D. `missed` = tanda hari ini yang hanya tercatat di Image Review.
+
+        Image Review menghitung semua tanda hari ini, termasuk yang dibuat saat bot mati. Angkanya dipakai
+        kalau lebih lengkap, lalu ditambah tanda lokal setelah halaman itu terakhir terbaca.
+        """
+        since, until = self.d2d_window()
+        counts = self.count_marks(since, until)
+        midnight = until[:10] + "T00:00:00+07:00"
+        kpi = next((r for r in self.kpi_days(until[:10]) if r["work"] == "Screening" and "checked" in r), None)
+        # Laporan sudah pernah dikirim hari ini: angka harian Image Review tidak bisa dipotong per jam.
+        if kpi is None or since > midnight:
+            return {**counts, "missed": 0}
+        local = self.count_marks(midnight, until)
+        later = self.count_marks(kpi["at"], until)
+        full = {status: kpi[status] + later[status] for status in ("checked", "revision")}
+        missed = sum(full.values()) - sum(local.values())
+        if missed <= 0:
+            return {**counts, "missed": 0}
+        return {**{s: counts[s] - local[s] + full[s] for s in full}, "missed": missed}
+
+    def weekly_accuracy(self, since: str, until: str) -> dict[str, dict[str, int]]:
+        """Keputusanmu atas saran dalam rentang waktu, per kategori. Ditolak = saran salah."""
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT p.category, p.status AS guess, l.status AS mark, l.source FROM predictions p"
+                " LEFT JOIN labels l USING (item_id) LEFT JOIN dismissed d USING (item_id)"
+                " WHERE COALESCE(l.created_at, d.created_at) >= ? AND COALESCE(l.created_at, d.created_at) < ?",
+                (since, until),
+            ).fetchall()
+        result: dict[str, dict[str, int]] = {}
+        for r in rows:
+            entry = result.setdefault(r["category"], {"match": 0, "wrong": 0, "unsure": 0, "approved": 0})
+            if r["guess"] == "ragu":
+                entry["unsure"] += 1
+            elif r["mark"] == r["guess"]:
+                entry["match"] += 1
+                entry["approved"] += r["source"] == "saran"
+            else:
+                entry["wrong"] += 1
+        return result
 
     def d2d_window(self) -> tuple[str, str]:
         """Sejak laporan D2D terakhir (atau awal hari ini) sampai sekarang."""
@@ -1067,6 +1112,42 @@ def build_report(store: SkimStore) -> str:
         lines.append(
             f"Perkiraan untuk 1.200 item: ±{needed:.0f} request, ±{per_item * 1200 / 1e6:.1f} juta token"
         )
+    return "\n".join(lines)
+
+
+WEEKLY_KEY = "ringkasan_mingguan"
+WEEKLY_MIN_ITEMS = 20
+WEEKLY_DROP_POINTS = 10
+
+
+def weekly_report(store: SkimStore, now: datetime) -> str:
+    """Akurasi Senin-Minggu pekan lalu, dibanding pekan sebelumnya. Kosong kalau tidak ada datanya."""
+    monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    starts = [(monday - timedelta(days=7 * n)).isoformat(timespec="seconds") for n in (2, 1, 0)]
+    before = store.weekly_accuracy(starts[0], starts[1])
+    week = store.weekly_accuracy(starts[1], starts[2])
+    if not week:
+        return ""
+    first, last = monday - timedelta(days=7), monday - timedelta(days=1)
+    lines = [f"**📊 Akurasi skim {first:%d/%m}-{last:%d/%m}**"]
+    for category, r in sorted(week.items()):
+        sure = r["match"] + r["wrong"]
+        if not sure:
+            lines.append(f"- {category}: {r['unsure']} ragu")
+            continue
+        percent = 100 * r["match"] / sure
+        text = f"- {category}: {r['match']} dari {sure} saran tepat ({percent:.0f}%), {r['unsure']} ragu"
+        old = before.get(category)
+        old_sure = old["match"] + old["wrong"] if old else 0
+        if min(sure, old_sure) >= WEEKLY_MIN_ITEMS:
+            drop = 100 * old["match"] / old_sure - percent
+            if drop >= WEEKLY_DROP_POINTS:
+                text += f" ⚠️ turun {drop:.0f} poin"
+        elif sure < WEEKLY_MIN_ITEMS:
+            text += ", datanya masih sedikit"
+        lines.append(text)
+    approved = sum(r["approved"] for r in week.values())
+    lines.append(f"-# Tepat = kamu setujui ({approved}) atau tandai sama. Salah = kamu tolak atau tandai beda.")
     return "\n".join(lines)
 
 
@@ -1327,7 +1408,7 @@ class SkimAgent:
             f"**Sesi ini:** {self.judged}/{self.accepted} dinilai, batas {self.limit}\n"
             f"**Request AI hari ini:** {self.store.requests_today()}\n"
             + "**Tandamu sejak laporan D2D terakhir:** {revision} Revision (Screening), {checked} Checked (Skim Image)".format(
-                **self.store.count_marks(*self.store.d2d_window())
+                **self.store.d2d_counts()
             )
             + "".join(
                 f"\n**Contoh {row['category']}:** {row['checked']} Checked, {row['revision']} Revision"
@@ -1484,7 +1565,17 @@ class SkimAgent:
             return web.json_response({"error": "tanda tidak valid"}, status=400)
         clean = [str(r)[:60] for r in reasons[:10]] if isinstance(reasons, list) else []
         source = "saran" if payload.get("approved") is True else "sendiri"
-        self.store.save_label(item_id, status, clean, source)
+        at = ""
+        if payload.get("markedAt") is not None:
+            # Tanda yang sempat gagal terkirim, misalnya karena bot belum jalan.
+            try:
+                marked = datetime.fromisoformat(str(payload["markedAt"])).astimezone(WIB)
+            except ValueError:
+                return web.json_response({"error": "waktu tanda tidak valid"}, status=400)
+            if not timedelta(0) <= datetime.now(WIB) - marked + timedelta(minutes=1) <= timedelta(days=7):
+                return web.json_response({"error": "waktu tanda tidak valid"}, status=400)
+            at = marked.isoformat(timespec="seconds")
+        self.store.save_label(item_id, status, clean, source, at)
         return web.json_response(self._state())
 
     # ---- penilaian ----

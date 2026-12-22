@@ -17,7 +17,7 @@ async function callBot(route, body) {
     body: ROUTES[route] === "POST" ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(10000),
   });
-  if (!response.ok) throw new Error(`Bot menjawab ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(`Bot menjawab ${response.status}`), { status: response.status });
   const state = await response.json();
   if (route === "status") ensureBotTab(state).catch(() => {});
   return state;
@@ -58,7 +58,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 // Cadangan kalau belum ada halaman kyou.id yang terbuka: cek sesi baru tiap 30 detik.
 chrome.alarms.create("cek-sesi", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "cek-sesi") callBot("status").catch(() => {});
+  if (alarm.name === "cek-sesi") callBot("status").then(flushMarks).catch(() => {});
 });
 
 // ---- Tab pekerja: menandai saran yang kamu setujui dari riwayat, satu per satu ----
@@ -83,6 +83,42 @@ const searchUrl = (name) => {
   url.search = new URLSearchParams({ q: name, page: "1,40", sort: "newest" }).toString();
   return url.href;
 };
+
+// ---- Tanda yang gagal terkirim (bot belum jalan) disimpan, lalu dikirim ulang dengan jam aslinya ----
+const PENDING_KEY = "tandaTertunda"; // { [itemId]: body + markedAt }
+const MAX_PENDING = 2000;
+const readPending = async () => (await chrome.storage.local.get(PENDING_KEY))[PENDING_KEY] || {};
+
+async function sendMark(body) {
+  const mark = { ...body, markedAt: new Date().toISOString() };
+  try {
+    return await callBot("label", mark);
+  } catch (error) {
+    if (error.status === 400) throw error; // isinya ditolak, mengulang tidak ada gunanya
+    await locked(async () => {
+      const pending = await readPending();
+      if (Object.keys(pending).length < MAX_PENDING) pending[mark.itemId] = mark;
+      await chrome.storage.local.set({ [PENDING_KEY]: pending });
+    });
+    throw new Error("bot belum jalan, tandanya disimpan dan dikirim nanti");
+  }
+}
+
+const flushMarks = () =>
+  locked(async () => {
+    const pending = await readPending();
+    if (!Object.keys(pending).length) return;
+    try {
+      for (const [itemId, mark] of Object.entries(pending)) {
+        await callBot("label", mark).catch((error) => {
+          if (error.status !== 400) throw error;
+        });
+        delete pending[itemId];
+      }
+    } finally {
+      await chrome.storage.local.set({ [PENDING_KEY]: pending });
+    }
+  });
 
 const addJobs = (items) =>
   locked(async () => {
@@ -201,7 +237,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (!Object.hasOwn(ROUTES, message?.route)) return;
-  callBot(message.route, message.body).then(
+  (message.route === "label" ? sendMark(message.body) : callBot(message.route, message.body)).then(
     (state) => sendResponse({ ok: true, state }),
     (error) => sendResponse({ ok: false, error: String(error.message || error) }),
   );

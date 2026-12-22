@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -69,12 +70,41 @@ class D2DSkimTests(unittest.TestCase):
 
     def test_marks_after_report_go_to_next_report(self) -> None:
         yukinoshita.mark_d2d_reported(42)
-        self.assertEqual(self.store.count_marks(*self.store.d2d_window()), {"checked": 0, "revision": 0})
+        self.assertEqual(self.store.d2d_counts(), {"checked": 0, "revision": 0, "missed": 0})
         self.store.set_meta(skim.D2D_LAST_REPORT_KEY, "2000-01-01T00:00:00+07:00")
-        self.assertEqual(self.store.count_marks(*self.store.d2d_window()), {"checked": 1, "revision": 2})
+        self.assertEqual(self.store.d2d_counts(), {"checked": 1, "revision": 2, "missed": 0})
 
     def test_full_revisi_day_does_not_carry_marks_to_tomorrow(self) -> None:
         # Loop jam 19:00 memanggil mark_d2d_reported untuk hari Full Revisi walau tidak ada laporan.
         yukinoshita.mark_d2d_reported(42)
         record = {"mode": "full_skim", "tasks": []}
         self.assertEqual(yukinoshita.d2d_done_lines(42, record), [])
+
+    def fill_day(self, since: str, checked: int, revision: int) -> dict:
+        """Kemarin malam 1 tanda, hari ini 2 terekam sebelum jam 16:00 dan 1 sesudahnya. Hasil hitungan jam 19:00."""
+        with self.store._connect() as db:
+            db.execute("DELETE FROM labels")
+        self.store.set_meta(skim.D2D_LAST_REPORT_KEY, since)
+        for item_id, status, at in (
+            (1, "revision", "2026-12-21T20:00:00+07:00"), (2, "revision", "2026-12-22T10:00:00+07:00"),
+            (3, "checked", "2026-12-22T11:00:00+07:00"), (4, "checked", "2026-12-22T17:00:00+07:00"),
+        ):
+            self.store.save_label(item_id, status, [], at=at)
+        kpi = {"work": "Screening", "checked": checked, "revision": revision, "at": "2026-12-22T16:00:00+07:00"}
+        self.store.save_kpi_day("2026-12-22", "Screening", json.dumps(kpi))
+        with patch.object(skim, "_now", return_value="2026-12-22T19:00:00+07:00"):
+            return self.store.d2d_counts()
+
+    def test_marks_missed_while_bot_was_off_come_from_image_review(self) -> None:
+        counts = self.fill_day("2026-12-21T19:10:00+07:00", 4, 1)
+        self.assertEqual(counts, {"checked": 5, "revision": 2, "missed": 3})
+
+    def test_image_review_not_used_after_a_report_today_or_when_behind(self) -> None:
+        counts = self.fill_day("2026-12-22T12:00:00+07:00", 4, 1)
+        self.assertEqual(counts, {"checked": 1, "revision": 0, "missed": 0})
+        counts = self.fill_day("2026-12-21T19:10:00+07:00", 0, 0)
+        self.assertEqual(counts, {"checked": 2, "revision": 2, "missed": 0})
+
+    def test_late_mark_does_not_replace_newer_one(self) -> None:
+        self.store.save_label(1, "checked", [], at="2020-01-01T00:00:00+07:00")
+        self.assertEqual(self.store.count_marks("2000", "9999"), {"checked": 1, "revision": 2})

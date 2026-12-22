@@ -4,10 +4,13 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from yukinoshita_bot import bot as bot_module
 from yukinoshita_bot import dashboard, work_data
 from yukinoshita_bot import skim_agent as skim
+
+from tests.test_skim_agent import card
 
 NOW = datetime(2026, 12, 22, 15, 55, tzinfo=skim.WIB)
 PAGE = """Image Review
@@ -164,6 +167,48 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("2026-12-22 Arrival", text)
         self.assertNotIn("300 dari", text)
         self.assertIn("1 dari 2 hari", dashboard.history(self.store, NOW.replace(hour=19)))
+
+
+class WeeklyAccuracyTests(unittest.IsolatedAsyncioTestCase):
+    MONDAY = datetime(2026, 12, 28, 9, 5, tzinfo=skim.WIB)
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = skim.SkimStore(Path(self.tmp.name) / "s.db")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def week(self, day: str, first: int, right: int, wrong: int) -> None:
+        with patch.object(skim, "_now", return_value=f"{day}T10:00:00+07:00"):
+            for n in range(right + wrong):
+                thing = skim.parse_item(card(first + n, category="Badge"))
+                self.store.save_prediction(thing, skim.Verdict("checked", (), ""), None, "m")
+                if n < right:
+                    self.store.save_label(thing.item_id, "checked", [])
+                else:
+                    self.store.set_dismissed(thing.item_id, True)
+
+    def test_drop_is_flagged(self) -> None:
+        self.week("2026-12-15", 1000, 20, 0)
+        self.week("2026-12-22", 2000, 15, 5)
+        text = skim.weekly_report(self.store, self.MONDAY)
+        self.assertIn("21/12-27/12", text)
+        self.assertIn("Badge: 15 dari 20 saran tepat (75%)", text)
+        self.assertIn("turun 25 poin", text)
+        self.assertEqual(skim.weekly_report(self.store, self.MONDAY + timedelta(days=28)), "")
+
+    async def test_sent_once_and_only_on_monday(self) -> None:
+        self.week("2026-12-22", 2000, 3, 0)
+        channel = SimpleNamespace(send=AsyncMock())
+        client = SimpleNamespace(find_kpi_reminder_channel=lambda: channel)
+        send = bot_module.YukinoshitaBot.send_weekly_accuracy
+        await send(client, self.store, self.MONDAY + timedelta(days=1))
+        await send(client, self.store, self.MONDAY.replace(hour=8))
+        channel.send.assert_not_awaited()
+        await send(client, self.store, self.MONDAY)
+        await send(client, self.store, self.MONDAY)
+        channel.send.assert_awaited_once()
 
 
 if __name__ == "__main__":

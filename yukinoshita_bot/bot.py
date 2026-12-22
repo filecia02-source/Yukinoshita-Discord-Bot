@@ -831,7 +831,10 @@ def skim_mark_counts(user_id: int) -> Optional[dict[str, int]]:
         return None
     try:
         store = skim_agent.SkimStore(SKIM_DB_FILE)
-        return store.count_marks(*store.d2d_window())
+        counts = store.d2d_counts()
+        if missed := counts.pop("missed"):
+            print(f"[INFO] D2D memakai angka Image Review: {missed} tanda hari ini tidak tercatat extension.")
+        return counts
     except Exception as error:
         print(f"[WARNING] Gagal menghitung tanda skim untuk D2D: {error}")
         return None
@@ -3190,6 +3193,20 @@ class YukinoshitaBot(discord.Client):
                 return channel
         return None
 
+    async def send_weekly_accuracy(self, store: skim_agent.SkimStore, now: datetime) -> None:
+        """Sekali tiap Senin jam 09:00-19:00 ke channel Work."""
+        if now.weekday() != 0 or not 9 <= now.hour < 19:
+            return
+        day = now.date().isoformat()
+        if store.get_meta(skim_agent.WEEKLY_KEY) == day:
+            return
+        if text := skim_agent.weekly_report(store, now):
+            channel = self.find_kpi_reminder_channel()
+            if channel is None:
+                return
+            await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
+        store.set_meta(skim_agent.WEEKLY_KEY, day)
+
     async def kpi_reminder_loop(self) -> None:
         """Ingatkan di channel Work server Miria SS kalau pace KPI kurang atau ada Arrival yang belum dipilah."""
         await self.wait_until_ready()
@@ -3211,6 +3228,7 @@ class YukinoshitaBot(discord.Client):
                         )
                         for key, value in marks.items():
                             store.set_meta(key, value)
+                    await self.send_weekly_accuracy(store, now_wib())
             except Exception as error:
                 print(f"[WARNING] Pengingat KPI gagal: {type(error).__name__}")
             await asyncio.sleep(60)

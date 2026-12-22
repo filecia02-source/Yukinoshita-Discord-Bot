@@ -5,7 +5,7 @@
 <p align="center"><b>Asisten yang menilai gambar produk di kyou.id, memberi saran Checked atau Revision,<br>dan menandainya setelah kamu setujui</b></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-121%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 121 passing">
+  <img src="https://img.shields.io/badge/Tests-128%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 128 passing">
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
   <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
   <img src="https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3">
@@ -171,6 +171,8 @@ lama, jam terakhirnya ikut ditulis.
 ## Fitur Discord lainnya
 
 - **Laporan D2D:** `/laporan`, dan otomatis jam 19:00 WIB. Jumlah Revision dan Checked dari kyou.id terisi sendiri.
+  Tanda yang dibuat saat bot mati dikirim ulang oleh extension, atau dilengkapi dari angka Image Review.
+- **Akurasi mingguan:** tiap Senin mulai 09:00 di channel `work`, per kategori, dengan peringatan kalau turun.
 - **Rencana kerja:** `/plan` untuk Full Skim atau Full Revisi.
 - **Obrolan:** mention `@Yukinoshita`, `/tanya`, `/ringkas`. Bisa membaca gambar, PDF, teks, dan isi tautan.
 - **Memori dan pengingat:** `/ingat`, `/memori`, `/ingetin`.

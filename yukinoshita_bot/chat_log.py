@@ -161,18 +161,14 @@ async def import_discord_history(client: discord.Client) -> tuple[int, int]:
             archived_threads = getattr(channel, "archived_threads", None)
             if not callable(archived_threads):
                 continue
-            for options in (
-                {"limit": None},
-                {"limit": None, "private": True, "joined": True},
-            ):
+            choices: list[dict] = [{"limit": None}]
+            if not isinstance(channel, discord.ForumChannel):  # forum tidak punya thread privat
+                choices.append({"limit": None, "private": True, "joined": True})
+            for options in choices:
                 try:
                     async for thread in archived_threads(**options):
                         channels[thread.id] = thread
-                except discord.Forbidden:
-                    imported += store.add_many(pending)
-                    inaccessible += 1
-                except discord.HTTPException:
-                    imported += store.add_many(pending)
+                except discord.HTTPException:  # termasuk Forbidden
                     inaccessible += 1
         for thread in guild.threads:
             channels[thread.id] = thread
