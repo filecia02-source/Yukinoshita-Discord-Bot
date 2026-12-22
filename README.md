@@ -49,14 +49,18 @@ bisa bekerja di tabmu.
 
 ### 2. Setujui atau tolak di riwayat
 
-Semua saran terkumpul di satu halaman. Alasan Revision yang tidak cocok bisa dibuang dulu, dan beberapa item bisa
-disetujui sekaligus. Setelah disetujui, tab pekerja di belakang menandainya di kyou.id. Daftarnya diperbarui sendiri
-selama sesi berjalan.
+Semua saran terkumpul di satu halaman yang memperbarui diri. Saring per kategori, tanggal, atau alasan, lalu setujui
+atau tolak beberapa item sekaligus. Alasan Revision yang tidak cocok bisa dibuang dulu.
 
-Item yang **ragu** punya tab sendiri. Setelah dicek, klik **Checked** atau **Revision** di sana dan Yukinoshita yang
-menandainya.
+![Halaman riwayat disaring ke Acrylic Stand dengan tiga item dipilih](docs/2-riwayat.png)
 
-![Halaman riwayat dengan daftar saran yang menunggu persetujuan](docs/2-riwayat.png)
+Setelah disetujui, tab pekerja di belakang menandainya di kyou.id satu per satu.
+
+![Status antrean tab pekerja di kartu item](docs/5-tab-pekerja.png)
+
+Item yang **ragu** punya tab sendiri. Setelah dicek, klik **Checked**, atau pilih alasannya lalu klik **Revision**.
+
+![Tab Ragu dengan tombol Checked, Revision, dan pilihan alasan](docs/6-ragu.png)
 
 ### 3. Yang dinilai
 
@@ -147,6 +151,8 @@ Butuh PC Windows, Python 3.13, dan Chrome yang sudah login ke kyou.id.
 Mention `@Yukinoshita`, kirim DM, atau pakai `/tanya`. Jawabannya memakai data terbaru dari database, khusus untuk
 pemilik bot:
 
+![Contoh tanya jawab data skim di Discord](docs/9-obrolan.png)
+
 - `minta data screening terbaru`
 - `kemarin aku nandain berapa? kategori apa aja`
 - `keychain hari ini yang only 1 apa aja`
@@ -163,12 +169,16 @@ skim atau menandai item. Untuk itu tetap pakai `/skim` dan halaman riwayat.
 proyeksi akhir hari. Extension membacanya dari tab yang kamu buka, jadi biarkan tab itu terbuka. Kalau datanya sudah
 lama, jam terakhirnya ikut ditulis.
 
+![Contoh hasil /progress dan riwayat KPI di Discord](docs/7-progress.png)
+
 - `/progress tampil:Riwayat`: capaian per hari, plus berapa kali target tercapai minggu dan bulan ini.
 - Pengingat di channel `work` (10:00-19:00) kalau pace kurang untuk mengejar target, paling sering tiap 2 jam, dan kalau ada
   Arrival yang belum dipilah. Datanya paling lama 30 menit, jadi buka tab Image Review sesekali atau taruh di jendela
   yang tetap terlihat. Matikan dengan `/progress pengingat:Mati`.
 
 ## Fitur Discord lainnya
+
+![Contoh pengingat KPI, akurasi mingguan, dan laporan D2D yang dikirim otomatis](docs/8-otomatis.png)
 
 - **Laporan D2D:** `/laporan`, dan otomatis jam 19:00 WIB. Jumlah Revision dan Checked dari kyou.id terisi sendiri.
   Tanda yang dibuat saat bot mati dikirim ulang oleh extension, atau dilengkapi dari angka Image Review.
