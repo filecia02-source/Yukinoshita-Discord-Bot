@@ -10,14 +10,13 @@ from typing import Literal
 
 import discord
 
-BotId = Literal["rea", "yukinoshita"]
 LogRole = Literal["user", "assistant"]
 LogSource = Literal["live", "discord_history", "saved_history"]
 
 
 @dataclass(frozen=True, slots=True)
 class ChatLogMessage:
-    bot_id: BotId
+    bot_id: str
     guild_id: str
     guild_name: str
     channel_id: str
@@ -32,14 +31,10 @@ class ChatLogMessage:
 
 
 def _database_path() -> Path:
-    configured = os.environ.get("REA_CHAT_LOG_DB", "").strip()
+    configured = os.environ.get("YUKINOSHITA_CHAT_LOG_DB", "").strip()
     if configured:
-        return Path(configured)
-    data_directory = os.environ.get("REA_DATA_DIR", "").strip()
-    if data_directory:
-        return Path(data_directory) / "rea-quickchat.sqlite3"
-    app_data = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-    return app_data / "Rea Quick Chat" / "rea-quickchat.sqlite3"
+        return Path(os.path.expandvars(configured))
+    return Path(__file__).resolve().parent.parent / "data" / "chat_log.sqlite3"
 
 
 class ChatLogStore:
@@ -53,7 +48,7 @@ class ChatLogStore:
             """
             CREATE TABLE IF NOT EXISTS bot_chat_logs (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
-              bot_id TEXT NOT NULL CHECK (bot_id IN ('rea', 'yukinoshita')),
+              bot_id TEXT NOT NULL,
               guild_id TEXT NOT NULL DEFAULT '',
               guild_name TEXT NOT NULL DEFAULT '',
               channel_id TEXT NOT NULL,

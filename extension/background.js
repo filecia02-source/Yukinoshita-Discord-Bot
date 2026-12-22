@@ -50,7 +50,8 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   }
   const known = await readBotTab();
   if (known?.tabId !== tabId) return;
-  await chrome.storage.session.remove(BOT_TAB_KEY);
+  // Sesinya tetap diingat, supaya jendela yang sudah kamu tutup tidak dibuka lagi.
+  await chrome.storage.session.set({ [BOT_TAB_KEY]: { sessionId: known.sessionId, tabId: null } });
   callBot("stop", { sessionId: known.sessionId, reason: "tab Yukinoshita ditutup" }).catch(() => {});
 });
 

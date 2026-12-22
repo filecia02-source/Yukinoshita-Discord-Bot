@@ -60,12 +60,17 @@ CASUAL_NON_COMMAND_PREFIXES = re.compile(
     re.IGNORECASE,
 )
 
-PROJECT_ALIASES = (
-    ("rea-ui/desktop-app", ("rea desktop", "rea pc", "desktop-app", "rea-ui/desktop-app", "rea ui")),
-    ("rea-mobile", ("rea mobile", "rea-mobile", "apk rea", "rea apk", "aplikasi mobile")),
-    ("rea-discord-bot", ("rea discord", "rea-discord-bot", "bot rea")),
-    ("discord-gemini-bot", ("discord-gemini-bot", "bot yukinoshita", "yukinoshita bot")),
-)
+
+def project_aliases() -> list[tuple[str, tuple[str, ...]]]:
+    """Nama panggilan proyek dari `.env`: `folder=alias 1|alias 2;induk/anak=alias 3`."""
+    found = [("discord-gemini-bot", ("bot yukinoshita", "yukinoshita bot"))]
+    for entry in os.environ.get("PC_AGENT_ALIASES", "").split(";"):
+        folder, _, names = entry.partition("=")
+        aliases = tuple(name.strip().lower() for name in names.split("|") if name.strip())
+        if folder.strip() and aliases:
+            found.append((folder.strip(), aliases))
+    return found
+
 
 BUILD_ACTION_VERB_PATTERN = re.compile(
     r"\b(build|rebuild|compile|fix|benerin|perbaiki|tambah|tambahin|tambahkan|"
@@ -169,8 +174,11 @@ def discover_projects(root: Optional[Path] = None) -> list[str]:
         if not entry.is_dir() or entry.name.startswith("."):
             continue
         projects.append(entry.name)
-        if entry.name.lower() == "rea-ui" and (entry / "desktop-app").is_dir():
-            projects.append("rea-ui/desktop-app")
+        # Subfolder ikut ditawarkan kalau diberi nama panggilan.
+        for folder, _ in project_aliases():
+            parent, _, child = folder.partition("/")
+            if child and parent.lower() == entry.name.lower() and (entry / child).is_dir():
+                projects.append(folder)
     return projects[:25]
 
 
@@ -535,13 +543,13 @@ def _match_project_in_text(text: str, root: Optional[Path] = None) -> Optional[s
     available = discover_projects(root)
     available_map = {p.lower(): p for p in available}
 
-    # 1. Exact project folder name match (longest first so rea-ui/desktop-app beats rea-ui)
+    # 1. Exact project folder name match (longest first so parent/child beats parent)
     for proj in sorted(available, key=len, reverse=True):
         if re.search(rf"(?<![\w\-/]){re.escape(proj.lower())}(?![\w\-/])", lowered):
             return proj
 
     # 2. Friendly aliases mapped to existing project folders
-    for canonical, aliases in PROJECT_ALIASES:
+    for canonical, aliases in project_aliases():
         if canonical.lower() not in available_map:
             continue
         for alias in aliases:

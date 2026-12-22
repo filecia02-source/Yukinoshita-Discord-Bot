@@ -14,12 +14,10 @@ LOGGER = logging.getLogger(__name__)
 
 
 def _telemetry_directory() -> Path:
-    configured = os.getenv("REA_DATA_DIR", "").strip()
+    configured = os.getenv("YUKINOSHITA_STATUS_DIR", "").strip()
     if configured:
-        return Path(configured) / "bot-status"
-    app_data = os.getenv("APPDATA", "").strip()
-    base = Path(app_data) if app_data else Path.home() / "AppData" / "Roaming"
-    return base / "Rea Quick Chat" / "bot-status"
+        return Path(os.path.expandvars(configured))
+    return Path(__file__).resolve().parent.parent / "data" / "bot-status"
 
 
 class BotTelemetry:

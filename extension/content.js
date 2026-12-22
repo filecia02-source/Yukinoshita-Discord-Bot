@@ -86,9 +86,10 @@
 
   const category = () => new URLSearchParams(location.search).get("category") || "";
   const learning = () => state?.mode === "belajar";
+  // Nilai di URL bisa berawalan grup, misalnya "Merchandise - Keychain".
   const supported = () => {
     if (learning()) return category() !== "";
-    const names = category().split(",").map((n) => n.trim().toLowerCase()).filter(Boolean);
+    const names = category().split(",").map((n) => n.split(" - ").pop().trim().toLowerCase()).filter(Boolean);
     return names.length > 0 && names.every((n) => SUPPORTED.has(n));
   };
 
@@ -370,12 +371,16 @@
     const params = new URL(href).searchParams;
     return `${(params.get("category") || "").trim().toLowerCase()}|${params.get("ordertype") || ""}`;
   };
-  const stopBot = (reason) => call("stop", { sessionId, reason }).catch(() => {});
+  // Bayangan: Yukinoshita hanya mengamati. Tidak pindah halaman, tidak berhenti sendiri, dan ikut
+  // membaca tab mana pun yang membuka kategori yang sama.
+  const observing = () => state?.mode === "bayangan" && Boolean(state.targetUrl);
+  const categoryOf = (href) => filterOf(href).split("|")[0];
+  const stopBot = (reason, drain = false) => call("stop", { sessionId, reason, drain }).catch(() => {});
   function updateBotAuto(cards) {
     auto.style.display = skip.style.display = "none";
-    if (!state.active || submitting || leaving) return;
+    if (observing() || !state.active || submitting || leaving) return;
     if (!cards.size) {
-      if (Date.now() - pageStarted > EMPTY_LIMIT) stopBot("selesai, tidak ada item lagi");
+      if (Date.now() - pageStarted > EMPTY_LIMIT) stopBot("selesai, tidak ada item lagi", true);
       return;
     }
     const stable = cards.size === lastCount;
@@ -415,10 +420,14 @@
       // Sesi kategori dari Discord selesai: notif tetap tampil sampai ditutup, saran tetap bisa disetujui.
       const finished =
         state.targetUrl && !state.active && localStorage.getItem(DISMISS_KEY) !== state.sessionId
-          ? `✅ Skim ${state.targetCategory} selesai: ${state.judged} item dinilai (${state.message}). Cek di riwayat.`
+          ? state.judged < state.accepted
+            ? `⚠️ Skim ${state.targetCategory} berhenti: baru ${state.judged} dari ${state.accepted} item dinilai (${state.message}).`
+            : state.accepted
+              ? `✅ Skim ${state.targetCategory} selesai: ${state.judged} item dinilai (${state.message}).${state.mode === "saran" ? " Cek di riwayat." : ""}`
+              : `⚠️ Skim ${state.targetCategory}: tidak ada item baru untuk dinilai (${state.message}).`
           : "";
       dismiss.style.display = finished ? "inline-block" : "none";
-      if (botTab && state.active && filterOf(location.href) !== filterOf(state.targetUrl)) {
+      if (botTab && state.active && !observing() && filterOf(location.href) !== filterOf(state.targetUrl)) {
         await stopBot("filter tab Yukinoshita diubah, skim dihentikan");
         return show("Filter tab ini diubah, jadi skim Yukinoshita dihentikan.");
       }
@@ -427,14 +436,16 @@
         return show(finished || `Yukinoshita: buka filter ${learning() ? "kategori" : "kategori yang didukung"} dulu`);
       }
       const cards = readCards();
-      if (state.active && (botTab || !state.targetUrl)) {
+      const watched = observing() && categoryOf(location.href) === categoryOf(state.targetUrl);
+      if (state.active && (observing() ? watched : botTab || !state.targetUrl)) {
         const fresh = [...cards.values()].map((c) => c.data).filter((c) => !sent.has(sentKey(c))).slice(0, 100);
         if (fresh.length) {
           state = await call("items", { items: fresh });
           fresh.forEach((c) => sent.add(sentKey(c)));
         }
       }
-      const ids = [...cards.values()].filter((c) => !c.data.marked).map((c) => c.data.itemId).slice(0, 200);
+      // Tab Yukinoshita juga menunggu item yang keburu kamu tandai, supaya tetap dinilai.
+      const ids = [...cards.values()].filter((c) => botTab || !c.data.marked).map((c) => c.data.itemId).slice(0, 200);
       const reply = ids.length ? await call("suggestions", { ids }) : { suggestions: {}, pending: [] };
       // Mode bayangan: tebakan tidak dikirim, supaya tidak memengaruhi penilaianmu.
       suggestions = reply.suggestions || {};
@@ -447,7 +458,9 @@
         else auto.style.display = skip.style.display = "none";
       }
       const where = state.targetUrl
-        ? botTab
+        ? observing()
+          ? `[Bayangan ${state.targetCategory}: ${watched ? "ikut mengamati" : "tab ini beda kategori, tidak diamati"}] `
+          : botTab
           ? `[tab Yukinoshita: ${state.targetCategory}] `
           : `[Yukinoshita sedang skim ${state.targetCategory} di jendela lain] `
         : "";

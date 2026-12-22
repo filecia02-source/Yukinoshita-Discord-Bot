@@ -11,16 +11,16 @@ from yukinoshita_bot.bot import strip_source_footer
 class ChatLogStoreTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
-        self.previous_database = os.environ.get("REA_CHAT_LOG_DB")
-        os.environ["REA_CHAT_LOG_DB"] = str(
-            Path(self.directory.name) / "rea-quickchat.sqlite3"
+        self.previous_database = os.environ.get("YUKINOSHITA_CHAT_LOG_DB")
+        os.environ["YUKINOSHITA_CHAT_LOG_DB"] = str(
+            Path(self.directory.name) / "chat_log.sqlite3"
         )
 
     def tearDown(self) -> None:
         if self.previous_database is None:
-            os.environ.pop("REA_CHAT_LOG_DB", None)
+            os.environ.pop("YUKINOSHITA_CHAT_LOG_DB", None)
         else:
-            os.environ["REA_CHAT_LOG_DB"] = self.previous_database
+            os.environ["YUKINOSHITA_CHAT_LOG_DB"] = self.previous_database
         self.directory.cleanup()
 
     def test_external_message_ids_make_discord_import_idempotent(self) -> None:
@@ -47,7 +47,7 @@ class ChatLogStoreTests(unittest.TestCase):
             self.assertEqual(store.add_many([entry]), 1)
             self.assertEqual(store.add_many([entry]), 0)
 
-        database = sqlite3.connect(os.environ["REA_CHAT_LOG_DB"])
+        database = sqlite3.connect(os.environ["YUKINOSHITA_CHAT_LOG_DB"])
         try:
             row = database.execute(
                 "SELECT COUNT(*), content FROM bot_chat_logs WHERE discord_message_id = ?",

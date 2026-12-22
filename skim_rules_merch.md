@@ -34,9 +34,22 @@ atau kecil di tengah tidak membuat foto jelek. Isi "ragu" jika tidak bisa dipast
 ## Masalah gambar
 - `placeholder`: gambar pengganti seperti "coming soon", "now printing", atau logo saja.
 
+## Tulisan
+- `tertulis`: tulisan terpenting di kemasan atau sampul, yaitu judul, nama karakter, atau merek.
+  Maksimal 8 kata, boleh ditulis dalam huruf Latin. Kosongkan kalau tidak ada yang terbaca.
+- `jilid`: khusus manga, nomor jilid yang tercetak di sampul, dalam angka. Jangan ambil dari nama item.
+  Jangan tertukar dengan jumlah cetakan, tahun, atau harga di pita promosi. Isi 0 kalau tidak terbaca
+  atau bukan manga.
+
 ## Nama
-Isi `nama` dengan "tidak" hanya jika kamu yakin barang atau karakter di gambar berbeda dari nama
-item. Jika tidak mengenali karakternya, isi "ragu".
+Bandingkan nama item dengan `tertulis` dan yang terlihat di gambar. Isi `nama` dengan:
+- "tidak": ada bukti jelas barangnya beda, yaitu judul, karakter, merek, atau jenis barang yang lain
+  (misalnya nama bilang acrylic stand, gambarnya badge). Tulis buktinya di `catatan`.
+- "cocok": tulisan atau karakternya sesuai dengan nama item.
+- "ragu": tidak ada tulisan yang terbaca dan kamu tidak yakin karakternya. Jangan menebak dari wajah saja.
+
+Nomor jilid tidak perlu kamu bandingkan, itu dihitung oleh kode. Judul Jepang dengan terjemahan atau
+ejaan Latinnya adalah judul yang sama. Item [Random] atau satu set boleh menampilkan karakter apa pun.
 
 ## Keyakinan
 `keyakinan` antara 0 dan 1 untuk keseluruhan pengamatan. Beri nilai rendah jika gambar

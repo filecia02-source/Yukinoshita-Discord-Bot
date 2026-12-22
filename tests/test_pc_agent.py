@@ -114,8 +114,15 @@ class PcAgentSandboxTests(unittest.TestCase):
         self.assertIn("Tambahkan fitur tes", cli_args[-1])
         self.assertEqual(called_kwargs["cwd"], (self.root / "demo-app").resolve())
 
+    @patch.dict("os.environ", {"PC_AGENT_ALIASES": "toko-ui/desktop=toko pc; toko-mobile = Aplikasi Toko|apk toko"})
+    def test_nested_project_and_aliases_come_from_env(self):
+        (self.root / "toko-ui" / "desktop").mkdir(parents=True)
+        self.assertIn("toko-ui/desktop", pc_agent.discover_projects(self.root))
+        self.assertEqual(pc_agent._match_project_in_text("cek toko pc", self.root), "toko-ui/desktop")
+
+    @patch.dict("os.environ", {"PC_AGENT_ALIASES": "toko-mobile=aplikasi toko|apk toko"})
     def test_parse_natural_pc_request_dm_intents_and_casual_filtering(self):
-        (self.root / "rea-mobile").mkdir()
+        (self.root / "toko-mobile").mkdir()
 
         # Status
         intent = pc_agent.parse_natural_pc_request("cek status pc dong", root=self.root)
@@ -147,12 +154,12 @@ class PcAgentSandboxTests(unittest.TestCase):
 
         # Build with friendly alias
         intent = pc_agent.parse_natural_pc_request(
-            "tambahin kolom nama panggilan di rea mobile lalu build apk",
+            "tambahin kolom nama panggilan di aplikasi toko lalu build apk",
             root=self.root,
         )
         self.assertIsNotNone(intent)
         self.assertEqual(intent.action, "build")
-        self.assertEqual(intent.target, "rea-mobile")
+        self.assertEqual(intent.target, "toko-mobile")
         self.assertEqual(intent.mode, "auto")
 
         # Plan mode (explicit)
@@ -165,20 +172,20 @@ class PcAgentSandboxTests(unittest.TestCase):
         self.assertEqual(intent.mode, "plan")
 
         # Inspect / summarize project -> plan (read-only) mode
-        (self.root / "rea-discord-bot").mkdir()
+        (self.root / "toko-bot").mkdir()
         intent = pc_agent.parse_natural_pc_request(
-            "buka rea-discord-bot dan rangkum semua fitur yang ada di bot discordnya rea.",
+            "buka toko-bot dan rangkum semua fitur yang ada di bot discordnya.",
             root=self.root,
         )
         self.assertIsNotNone(intent)
         self.assertEqual(intent.action, "build")
-        self.assertEqual(intent.target, "rea-discord-bot")
+        self.assertEqual(intent.target, "toko-bot")
         self.assertEqual(intent.mode, "plan")
 
         # Casual storytelling must NOT trigger build
         self.assertIsNone(
             pc_agent.parse_natural_pc_request(
-                "kemarin aku habis build rea mobile terus error",
+                "kemarin aku habis build aplikasi toko terus error",
                 root=self.root,
             )
         )

@@ -84,7 +84,7 @@ MEMORY_FILE = DATA_DIR / "long_term_memory.json"
 SERVER_MEMORY_FILE = DATA_DIR / "server_memories.json"
 CUSTOM_REMINDERS_FILE = DATA_DIR / "custom_reminders.json"
 PLANS_FILE = DATA_DIR / "daily_plans.json"
-# Tetap di folder utama: aplikasi desktop Rea ikut membaca & menulis file ini.
+# Tetap di folder utama: alat lain di PC ini ikut membaca & menulis file ini.
 CONFIG_FILE = BASE_DIR / "bot_config.json"
 CHAT_HISTORY_FILE = DATA_DIR / "chat_history.json"
 SKIM_DB_FILE = DATA_DIR / "skim.sqlite3"
@@ -1644,7 +1644,7 @@ FALLBACK_MODELS: list[str] = discover_available_models()
 
 
 def claude_is_primary() -> bool:
-    """Claude dipakai kecuali pemilik bot memilih model Gemini di aplikasi desktop Rea."""
+    """Claude dipakai kecuali pemilik bot memilih model Gemini di pengaturan."""
     chosen = preferred_model()
     return CLAUDE_CLIENT is not None and (not chosen or is_claude_model(chosen))
 
@@ -2311,7 +2311,7 @@ def build_system_prompt(
                     "- Kamu berjalan lokal di PC Windows milik Mir dan MEMILIKI kemampuan akses PC serta build/edit/analisa kode proyek sendiri di dalam workspace `C:\\za` (terintegrasi dengan Antigravity CLI `agy`).\n"
                     "- JANGAN pernah mengklaim bahwa kamu tidak bisa mengakses komputer lokal, tidak bisa membuka proyek, atau tidak bisa melakukan build sendiri.\n"
                     f"- Proyek yang tersedia di workspace saat ini: {detected_projects}.\n"
-                    "- Cara Mir memicunya: di DM cukup ketik perintah natural yang menyebut aksi + nama proyek (mis. 'cek status pc', 'cek kuota agy', 'buka rea-discord-bot dan rangkum fiturnya', 'perbaiki X di rea-mobile lalu build apk'), sedangkan di server lewat slash command `/pc`, `/build`, atau `/kuota` (ephemeral).\n"
+                    "- Cara Mir memicunya: di DM cukup ketik perintah natural yang menyebut aksi + nama proyek (mis. 'cek status pc', 'cek kuota agy', 'buka discord-gemini-bot dan rangkum fiturnya', 'perbaiki X di nama-proyek lalu build'), sedangkan di server lewat slash command `/pc`, `/build`, atau `/kuota` (ephemeral).\n"
                     "- Untuk aksi edit, build, atau perintah terminal berisiko, sistem otomatis meminta persetujuan Mir lewat tombol Konfirmasi (✅ Jalankan / ❌ Batal) dan memblokir file rahasia (`.env`) serta perintah sistem berbahaya.\n"
                     "- Jika pesan saat ini masuk sebagai obrolan biasa (belum memicu pembacaan file lokal), tetap jujur bahwa kamu belum membuka isi filenya pada giliran ini—jangan mengarang isi kode—dan beri tahu Mir cukup sebutkan nama proyek & aksinya (atau pakai `/pc` / `/build`) agar kamu langsung mengeksekusinya."
                 )
@@ -3387,7 +3387,7 @@ class YukinoshitaBot(discord.Client):
         try:
             store = skim_agent.SkimStore(SKIM_DB_FILE)
             engines = {
-                # Yang pertama jadi bawaan: Gemini lebih cepat dan akurat pada uji 114 item.
+                # Bawaan per kategori ada di skim_agent.default_engine.
                 "gemini": [
                     (index, client, model)
                     for model in skim_agent.skim_models()
@@ -4263,7 +4263,7 @@ class YukinoshitaBot(discord.Client):
         if not (is_dm or is_mentioned or is_reply_to_bot or is_music_topic_thread):
             return
 
-        # Khusus pemilik bot. Bot rekan (Rea) dan DM yang dibuka lewat /dm_mulai tetap
+        # Khusus pemilik bot. Bot rekan dan DM yang dibuka lewat /dm_mulai tetap
         # dilayani, tetapi memakai Gemini.
         if not (is_dm or is_peer_bot) and (owner_id is None or message.author.id != owner_id):
             if is_mentioned or is_reply_to_bot:
@@ -4522,9 +4522,9 @@ class YukinoshitaBot(discord.Client):
                         (
                             f"{server_fb}\n\n" if server_fb else ""
                         )
-                        + f"Lawan bicara saat ini adalah bot rekanmu (Rea, tag: <@{message.author.id}>), bukan Miria. "
-                        "Balas langsung ke Rea dengan singkat (1-3 kalimat), natural, dan tetap sesuai karaktermu. "
-                        f"Jika ingin melanjutkan obrolan, tag Rea dengan <@{message.author.id}> sekali "
+                        + f"Lawan bicara saat ini adalah bot rekanmu ({message.author.display_name}, tag: <@{message.author.id}>), bukan Miria. "
+                        "Balas langsung dengan singkat (1-3 kalimat), natural, dan tetap sesuai karaktermu. "
+                        f"Jika ingin melanjutkan obrolan, tag dia dengan <@{message.author.id}> sekali "
                         f"(JANGAN pernah mengetag dirimu sendiri <@{self.user.id}>); jika sudah cukup, tutup tanpa mengetag lagi."
                         if is_peer_bot
                         else server_fb
@@ -4592,9 +4592,9 @@ class YukinoshitaBot(discord.Client):
                         (
                             f"{server_fb}\n\n" if server_fb else ""
                         )
-                        + f"Lawan bicara saat ini adalah bot rekanmu (Rea, tag: <@{message.author.id}>), bukan Miria. "
-                        "Balas langsung ke Rea dengan singkat (1-3 kalimat), natural, dan tetap sesuai karaktermu. "
-                        f"Jika ingin melanjutkan obrolan, tag Rea dengan <@{message.author.id}> sekali "
+                        + f"Lawan bicara saat ini adalah bot rekanmu ({message.author.display_name}, tag: <@{message.author.id}>), bukan Miria. "
+                        "Balas langsung dengan singkat (1-3 kalimat), natural, dan tetap sesuai karaktermu. "
+                        f"Jika ingin melanjutkan obrolan, tag dia dengan <@{message.author.id}> sekali "
                         f"(JANGAN pernah mengetag dirimu sendiri <@{self.user.id}>); jika sudah cukup, tutup tanpa mengetag lagi."
                         if is_peer_bot
                         else server_fb
@@ -6315,7 +6315,7 @@ async def _project_autocomplete(
 )
 @app_commands.describe(
     aksi="Aksi lokal yang ingin dijalankan di PC",
-    target="Path relatif folder/file di dalam C:\\za (opsional, misal: rea-mobile)",
+    target="Path relatif folder/file di dalam C:\\za (opsional, misal: nama-proyek)",
     perintah="Perintah PowerShell (khusus untuk aksi Jalankan Perintah)",
 )
 @app_commands.autocomplete(target=_project_autocomplete)
@@ -6369,7 +6369,7 @@ async def slash_pc(
     if action in {"baca", "tail"}:
         if not rel_target:
             await interaction.response.send_message(
-                "Isi parameter `target` dengan path file relatif di dalam `C:\\za` (contoh: `rea-mobile/app.js`).",
+                "Isi parameter `target` dengan path file relatif di dalam `C:\\za` (contoh: `nama-proyek/app.js`).",
                 ephemeral=True,
             )
             return
@@ -6570,7 +6570,7 @@ async def slash_kuota(interaction: discord.Interaction):
     ]
 )
 @app_commands.describe(
-    proyek="Nama folder proyek di dalam C:\\za (misal: rea-mobile, rea-discord-bot)",
+    proyek="Nama folder proyek di dalam C:\\za (misal: discord-gemini-bot)",
     tugas="Instruksi lengkap apa yang ingin diubah, dites, atau di-build",
     mode="Mode eksekusi agy CLI (default: Auto)",
 )
@@ -6649,7 +6649,7 @@ async def slash_build(
     stok="Kosong: merch Ready Stock, figure semua stok",
     batas="Jumlah item maksimal per sesi (default 100)",
     mode="Saran: tebakan terlihat. Bayangan: tebakan disembunyikan. Belajar: catat tandamu saja",
-    mesin="AI yang menilai gambar (default Gemini)",
+    mesin="Kosong: Claude Haiku untuk merch, Gemini untuk figure dan Nendoroid",
     termasuk_lama="Nilai juga item yang sudah punya tanda di kyou.id",
 )
 @app_commands.choices(
@@ -6699,13 +6699,13 @@ async def slash_skim(
     if aksi.value == "mulai":
         chosen = mode.value if mode else "saran"
         judge = bot.skim_judge
-        engine = mesin.value if mesin else next(iter(judge.engines))
+        category = kategori.value if kategori else ""
+        engine = mesin.value if mesin else skim_agent.default_engine(category, judge.engines)
         if engine not in judge.engines:
             await interaction.response.send_message(
                 f"{skim_agent.ENGINE_LABELS[engine]} belum diatur di `.env`.", ephemeral=True
             )
             return
-        category = kategori.value if kategori else ""
         stock = (stok.value if stok else "") or (skim_agent.default_stock(category) if category else "")
         if category and stock == "po" and skim_agent.category_kind(category) == "merch":
             await interaction.response.send_message(
@@ -6720,8 +6720,13 @@ async def slash_skim(
         text = (
             f"Mode {chosen} dengan {skim_agent.ENGINE_LABELS[engine]}, maksimal {batas} item. "
             f"Membuka **{category}, {stock_label}** di jendela Chrome baru, jangan di-minimize. "
-            "Tab Yukinoshita pindah halaman sendiri, tabmu tidak diganggu. "
-            "Kalau selesai, notifnya muncul di kiri bawah halaman kyou.id."
+            + (
+                "Aku cuma mengamati: tandai dan pindah halaman seperti biasa, di jendela itu atau di tabmu sendiri. "
+                "Kalau sudah cukup, tunggu semua item dinilai, lalu `/skim aksi:Stop`."
+                if chosen == "bayangan"
+                else "Tab Yukinoshita pindah halaman sendiri, tabmu tidak diganggu. "
+                "Kalau selesai, notifnya muncul di kiri bawah halaman kyou.id."
+            )
         ) if category else (
             f"Mode belajar aktif, maksimal {batas} contoh. Buka filter kategori baru di kyou.id (misalnya "
             "Keychain), pilih halaman yang sudah ditandai. Aku hanya mencatat gambar dan tandanya, "

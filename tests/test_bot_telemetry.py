@@ -15,7 +15,7 @@ class BotTelemetryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(
                 os.environ,
-                {"APPDATA": directory, "REA_DATA_DIR": ""},
+                {"YUKINOSHITA_STATUS_DIR": directory},
                 clear=False,
             ):
                 telemetry = BotTelemetry(
@@ -35,8 +35,6 @@ class BotTelemetryTests(unittest.TestCase):
 
                 path = (
                     Path(directory)
-                    / "Rea Quick Chat"
-                    / "bot-status"
                     / "yukinoshita.json"
                 )
                 document = json.loads(path.read_text(encoding="utf-8"))

@@ -23,7 +23,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Awaitable, Callable, Literal, Optional
+from typing import Awaitable, Callable, Iterable, Literal, Optional
 from urllib.parse import urlencode, urlparse
 
 import aiohttp
@@ -50,7 +50,7 @@ BATCH_WAIT_SECONDS = 60.0
 # Di mode saran pemilik akun menunggu hasilnya, jadi lebih cepat dikirim.
 SUGGEST_WAIT_SECONDS = 10.0
 # Naikkan setiap aturan berubah, supaya laporan tidak mencampur hasil aturan lama.
-RULES_VERSION = 5
+RULES_VERSION = 8
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 MIN_CONFIDENCE = 0.6
 # Kategori kyou.id -> jenis aturan. Mini figure memakai pengamatan figure, merch punya aturan sendiri.
@@ -67,11 +67,16 @@ CATEGORY_KINDS = {
     "miscellaneous": "merch",
 }
 SUPPORTED_CATEGORIES = set(CATEGORY_KINDS)
-# Nama persis di filter kyou.id.
+# Nama yang tampil di daftar filter kyou.id.
 CATEGORY_NAMES = [
     "Prize Figure", "Scale Figure", "Mini Figure", "Nendoroid", "Keychain", "Badge",
     "Plush", "Acrylic Stand", "Japanese Manga", "Miscellaneous",
 ]
+# Nilai category di URL bisa beda dari nama yang tampil. Isi hanya yang sudah dicek di kyou.id.
+CATEGORY_URL_VALUES = {
+    name: f"Merchandise - {name}"
+    for name in ("Keychain", "Badge", "Plush", "Acrylic Stand", "Miscellaneous")
+}
 # Pilihan stok -> nilai ordertype di URL kyou.id ("" = semua).
 STOCK_FILTERS = {"ready": "ready", "po": "PO", "semua": ""}
 MERCH_RULES_FILE = "skim_rules_merch.md"
@@ -116,6 +121,9 @@ class MerchObservation(BaseModel):
     latar: Literal["oranye_studio", "oranye_kain", "meja", "lain", "ragu"]
     kualitas: Literal["bagus", "jelek", "ragu"]
     placeholder: bool
+    # Dibaca sebelum `nama`, supaya kesimpulannya berdasarkan tulisan yang terlihat.
+    tertulis: str
+    jilid: int
     nama: Literal["cocok", "tidak", "ragu"]
     keyakinan: float
     catatan: str
@@ -180,7 +188,8 @@ class ImageFacts:
     bars: bool = False
     backdrop_differs: bool = False
     plain_backdrop: bool = False
-    # Merch: "studio" (oranye terang rata), "redup" (oranye kemerahan/gelap), "bukan", "" = tidak diukur
+    # Merch: "studio" (oranye terang rata), "rata" (oranye kemerahan tapi polos rata),
+    # "redup" (oranye kemerahan/gelap bertekstur), "bukan", "" = tidak diukur
     orange: str = ""
 
 
@@ -192,22 +201,36 @@ class ModelsBusy(Exception):
     """Model skim sedang limit atau server penuh; layak dicoba lagi."""
 
 
+def short_category(name: str) -> str:
+    """"Merchandise - Keychain" -> "Keychain". Nama yang tidak dikenal dibiarkan utuh."""
+    short = name.rsplit(" - ", 1)[-1].strip()
+    return short if short.lower() in CATEGORY_KINDS else name.strip()
+
+
 def parse_categories(raw: str) -> list[str]:
-    return [part.strip() for part in raw.split(",") if part.strip()]
+    return [short_category(part) for part in raw.split(",") if part.strip()]
 
 
 def search_url(category: str, stock: str) -> str:
     """URL pencarian kyou.id untuk tab Yukinoshita."""
-    params = {"category": category}
+    # Urutannya disamakan dengan URL yang dibuat kyou.id sendiri.
+    params = {"page": "1,40", "category": CATEGORY_URL_VALUES.get(category, category)}
     if STOCK_FILTERS[stock]:
         params["ordertype"] = STOCK_FILTERS[stock]
-    params.update({"page": "1,40", "sort": "newest", "sold": "false", "showcast": "false"})
+    params.update({"sort": "newest", "sold": "false", "showcast": "false"})
     return "https://kyou.id/search?" + urlencode(params)
 
 
 def default_stock(category: str) -> str:
     """Merch hanya di-skim saat ready stock. Figure dan mini figure semua stok."""
     return "ready" if category_kind(category) == "merch" else "semua"
+
+
+def default_engine(category: str, available: Iterable[str]) -> str:
+    """Haiku untuk merch, Gemini untuk figure dan mini, sesuai hasil uji. Kalau belum diatur, pakai yang ada."""
+    engines = list(available)
+    preferred = "haiku" if category_kind(category) == "merch" else "gemini"
+    return preferred if preferred in engines else engines[0]
 
 
 def category_kind(raw: str) -> Optional[str]:
@@ -245,7 +268,8 @@ def parse_item(raw: object, any_category: bool = False) -> Optional[SkimItem]:
     ):
         return None
     return SkimItem(
-        item_id, name, f"https://kyou.id{path}", image_url, image_count, category[:200],
+        item_id, name, f"https://kyou.id{path}", image_url, image_count,
+        ", ".join(parse_categories(category))[:200],
         raw.get("preorder") is True,
     )
 
@@ -266,6 +290,12 @@ def _finish(reasons: list[str], notes: list[str], unsure: bool) -> Verdict:
     return Verdict(status, tuple(reasons), "; ".join(notes))
 
 
+def volume_in_name(name: str) -> Optional[int]:
+    """Nomor jilid di nama manga: "... Hikaru ga Shinda Natsu 3 - Mokumokuren" -> 3."""
+    found = re.search(r"\s(\d{1,3})\s+-\s", name)
+    return int(found[1]) if found else None
+
+
 def decide_merch(
     item: SkimItem, seen: Optional[MerchObservation], facts: ImageFacts = ImageFacts()
 ) -> Verdict:
@@ -281,27 +311,30 @@ def decide_merch(
 
     problems: list[str] = []
     official = False
-    studio = facts.orange == "studio"
+    # Kertas studio kadang terfoto kemerahan. Dipercaya hanya kalau AI juga melihat latar studio.
+    studio = facts.orange == "studio" or (facts.orange == "rata" and seen.latar == "oranye_studio")
     if seen.placeholder:
         official = True
         problems.append("placeholder")
-    elif seen.foto == "resmi":
-        if studio:
-            # Latar oranye studio hampir pasti foto toko, jadi AI-nya mungkin salah.
+    elif seen.foto == "resmi" and not studio:
+        if seen.latar == "oranye_studio" or facts.orange == "rata":
+            # Kemasan yang menyentuh tepi membuat warna latar tidak terukur jelas.
             unsure = True
             notes.append("AI bilang gambar resmi, tapi latarnya oranye studio")
         else:
             official = True
             problems.append("masih gambar resmi, belum foto fisik")
-    elif seen.foto == "ragu":
+    elif seen.foto == "ragu" and not studio:
         unsure = True
         notes.append("tidak jelas foto fisik atau gambar resmi")
     else:
-        background_bad = seen.latar in ("oranye_kain", "meja", "lain") or facts.orange in ("redup", "bukan")
+        # Tepi yang terukur oranye studio berarti foto toko, walaupun AI mengira kemasan bergambar itu
+        # gambar resmi. Uji Keychain 22 Des: 53 dari 53 item seperti ini ditandai Checked.
+        background_bad = not studio and seen.latar in ("oranye_kain", "meja", "lain") or facts.orange in ("redup", "bukan")
         if seen.latar == "oranye_studio" and facts.orange in ("redup", "bukan"):
             unsure = True
             notes.append("AI bilang latar studio, tapi warnanya tidak oranye terang")
-        elif seen.latar in ("oranye_kain", "meja", "lain") and studio:
+        elif facts.orange == "rata" and not studio or studio and seen.latar in ("oranye_kain", "meja"):
             unsure = True
             notes.append(f"AI bilang latar {seen.latar}, tapi tepinya oranye studio")
         elif background_bad:
@@ -330,7 +363,15 @@ def decide_merch(
         if problems and BAD_MAIN not in reasons:
             reasons.append(BAD_MAIN)
         notes.extend(problems)
-        if seen.nama == "tidak":
+        # AI hanya membaca angka jilid di sampul, kode yang membandingkan.
+        volume = volume_in_name(item.name) if "japanese manga" in item.category.lower() else None
+        if volume is not None and seen.jilid > 0 and seen.jilid != volume:
+            reasons.append(WRONG_NAME)
+            notes.append(f"sampul jilid {seen.jilid}, nama item jilid {volume}")
+        elif seen.nama == "tidak" and volume is not None and seen.jilid == volume:
+            unsure = True
+            notes.append("AI bilang nama beda, tapi nomor jilidnya sama")
+        elif seen.nama == "tidak":
             reasons.append(WRONG_NAME)
             notes.append("nama tidak cocok")
     if seen.catatan.strip():
@@ -518,7 +559,9 @@ def measure_orange(data: bytes) -> str:
 
     Pada contoh pemilik, kertas studio Kyou ber-hue 23-39 derajat dan hampir putih terang
     (value >= 0.99). Kain dan dinding oranye kemerahan (hue 12-18) dan lebih gelap.
-    Kembalikan "studio", "redup", "bukan", atau "" jika tidak bisa diukur.
+    Kertas studio kadang terfoto kemerahan juga, tapi permukaannya rata (stddev <= 2) sedangkan kain
+    bertekstur (uji Badge 22 Des): hasilnya "rata".
+    Kembalikan "studio", "rata", "redup", "bukan", atau "" jika tidak bisa diukur.
     """
     try:
         from PIL import Image, ImageStat
@@ -531,7 +574,7 @@ def measure_orange(data: bytes) -> str:
         return ""
     boxes = ((2, 2, 18, 18), (182, 2, 198, 18), (2, 182, 18, 198), (182, 182, 198, 198),
              (2, 90, 18, 110), (182, 90, 198, 110))
-    studio = dim = 0
+    studio = dim = smooth = 0
     for box in boxes:
         stat = ImageStat.Stat(image.crop(box))
         red, green, blue = (value / 255 for value in stat.mean)
@@ -543,8 +586,12 @@ def measure_orange(data: bytes) -> str:
             studio += 1
         else:
             dim += 1
+        if hue >= 14 and value >= 0.82 and max(stat.stddev) <= 2.5:
+            smooth += 1
     if studio >= 3:
         return "studio"
+    if smooth >= 3:
+        return "rata"
     return "redup" if dim >= 3 else "bukan"
 
 
@@ -690,6 +737,12 @@ class SkimStore:
 
     def _connect(self) -> "_Connection":
         return _Connection(self._path)
+
+    def has_own_label(self, item_id: int) -> bool:
+        """Sudah kamu tandai sendiri (bukan lewat tombol setuju)."""
+        with self._connect() as db:
+            row = db.execute("SELECT 1 FROM labels WHERE item_id=? AND source='sendiri'", (item_id,)).fetchone()
+        return row is not None
 
     def has_prediction(self, item: SkimItem) -> bool:
         """Item dinilai ulang hanya jika gambar utama atau jumlah gambarnya berubah."""
@@ -1179,6 +1232,7 @@ class SkimAgent:
         self.include_marked = include_marked
         self.accepted = self.judged = 0
         self.message = "menunggu halaman kyou.id"
+        self._end_message = "selesai, batas item tercapai"
         self.session_id = secrets.token_hex(4)
         self.active = True
 
@@ -1268,7 +1322,9 @@ class SkimAgent:
                 item = parse_item(raw)
                 if item is None or item.item_id in self._queued_ids:
                     continue
-                if raw.get("marked") and not self.include_marked:
+                # Bayangan: item yang keburu ditandai sebelum terbaca tetap berguna sebagai pembanding.
+                compare = self.mode == "bayangan" and self.store.has_own_label(item.item_id)
+                if raw.get("marked") and not self.include_marked and not compare:
                     continue
                 if item.preorder and item.kind == "merch":
                     # Merch PO belum ada barangnya untuk difoto, jadi tidak dinilai.
@@ -1322,8 +1378,16 @@ class SkimAgent:
     async def _handle_stop(self, request: web.Request) -> web.Response:
         """Tab Yukinoshita berhenti sendiri: halaman habis, filter diubah, atau tabnya ditutup."""
         payload = await _read_json(request)
-        if self.active and payload.get("sessionId") == self.session_id:
-            self.stop_session(str(payload.get("reason") or "dihentikan dari extension")[:120])
+        # Bayangan hanya mengamati: berhenti lewat /skim aksi:Stop atau kalau batas item tercapai.
+        if self.active and self.mode != "bayangan" and payload.get("sessionId") == self.session_id:
+            reason = str(payload.get("reason") or "dihentikan dari extension")[:120]
+            if payload.get("drain") is True and self.judged < self.accepted:
+                # Halaman habis, tapi masih ada yang antre: nilai dulu semuanya, baru berhenti.
+                self.limit = self.accepted
+                self._end_message = reason
+                self._wake.set()
+            else:
+                self.stop_session(reason)
         return web.json_response(self._state())
 
     async def _handle_label(self, request: web.Request) -> web.Response:
@@ -1380,7 +1444,7 @@ class SkimAgent:
                     print(f"[SKIM] Error: {type(error).__name__}: {error}")
                     self.stop_session(f"berhenti karena error {type(error).__name__}")
             if self.active and self.accepted >= self.limit:
-                self.stop_session("selesai, batas item tercapai")
+                self.stop_session(self._end_message)
 
     def _take(self, size: int) -> list[SkimItem]:
         """Ambil sampai `size` item dengan jenis aturan yang sama seperti item terdepan."""
