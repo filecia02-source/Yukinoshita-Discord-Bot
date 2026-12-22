@@ -115,7 +115,6 @@ MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 MAX_ATTACHMENTS = 5
 DM_IDLE_REMINDER_DAYS = 3
 MIRIA_SS_GUILD_ID = 1552137053184204830
-MUSIC_TOPIC_THREAD_PREFIXES = ("🎼 Genre Overview — ", "💬 Bahas — ")
 MAX_PEER_BOT_TURNS = 3
 PEER_BOT_REPLY_DELAY_SEC = 3.5
 _PEER_BOT_TURNS_BY_CHANNEL: dict[int, int] = {}
@@ -655,22 +654,6 @@ def get_configured_owner_id() -> Optional[int]:
         discord_owner = getattr(bot, "owner_id", None)
         if discord_owner is not None:
             return int(discord_owner)
-    return None
-
-
-def parse_music_topic_request(text: str) -> Optional[tuple[str, str]]:
-    for mode, pattern in (
-        ("genre", r"^\s*genre\s+overview\s+(.+?)\s*$"),
-        ("discuss", r"^\s*bahas\s+(.+?)\s*$"),
-    ):
-        match = re.match(pattern, text, flags=re.IGNORECASE | re.DOTALL)
-        if not match:
-            continue
-        topic = re.sub(r"\s+", " ", match.group(1)).strip()
-        if len(topic) >= 2 and topic[0] == "(" and topic[-1] == ")":
-            topic = topic[1:-1].strip()
-        if topic:
-            return mode, topic
     return None
 
 
@@ -3919,13 +3902,6 @@ class YukinoshitaBot(discord.Client):
                     f"{message.author.id}: {error}"
                 )
 
-        is_music_topic_thread = (
-            isinstance(message.channel, discord.Thread)
-            and message.guild is not None
-            and message.guild.id == MIRIA_SS_GUILD_ID
-            and message.channel.owner_id == self.user.id
-            and message.channel.name.startswith(MUSIC_TOPIC_THREAD_PREFIXES)
-        )
         is_mentioned = (
             any(u.id == self.user.id for u in message.mentions)
             or f"<@{self.user.id}>" in message.content
@@ -3938,7 +3914,7 @@ class YukinoshitaBot(discord.Client):
             if isinstance(ref_msg, discord.Message) and ref_msg.author.id == self.user.id:
                 is_reply_to_bot = True
 
-        if not (is_dm or is_mentioned or is_reply_to_bot or is_music_topic_thread):
+        if not (is_dm or is_mentioned or is_reply_to_bot):
             return
 
         # Khusus pemilik bot. Bot rekan dan DM yang dibuka lewat /dm_mulai tetap
@@ -3964,64 +3940,6 @@ class YukinoshitaBot(discord.Client):
             await asyncio.sleep(PEER_BOT_REPLY_DELAY_SEC)
 
         raw_prompt = re.sub(rf"<@!?{self.user.id}>", "", message.content).strip()
-        if (
-            is_music_topic_thread
-            and is_mentioned
-            and re.fullmatch(r"tutup\s+thread[.!]?", raw_prompt, flags=re.IGNORECASE)
-        ):
-            owner_id = get_configured_owner_id()
-            if owner_id is None or message.author.id != owner_id:
-                await message.channel.send(
-                    "Hanya Miria yang dapat menutup thread ini."
-                )
-                return
-            await message.channel.send("Thread ditutup atas permintaan Miria.")
-            await message.channel.edit(archived=True, locked=True)
-            return
-
-        music_topic_request = None
-        response_channel = message.channel
-        if (
-            message.guild is not None
-            and message.guild.id == MIRIA_SS_GUILD_ID
-            and not isinstance(message.channel, discord.Thread)
-            and is_mentioned
-        ):
-            owner_id = get_configured_owner_id()
-            if owner_id is not None and message.author.id == owner_id:
-                music_topic_request = parse_music_topic_request(raw_prompt)
-                if music_topic_request is not None:
-                    mode, topic = music_topic_request
-                    if mode == "genre":
-                        thread_name = f"{MUSIC_TOPIC_THREAD_PREFIXES[0]}{topic}"
-                    else:
-                        thread_name = f"{MUSIC_TOPIC_THREAD_PREFIXES[1]}{topic}"
-                    thread_name = re.sub(r"\s+", " ", thread_name).strip()[:100]
-                    try:
-                        response_channel = await message.create_thread(
-                            name=thread_name,
-                            auto_archive_duration=10080,
-                        )
-                        await response_channel.send(
-                            f"<@{message.author.id}> Aku buat thread untuk "
-                            f"{'genre overview' if mode == 'genre' else 'membahas'} "
-                            f"**{discord.utils.escape_markdown(topic)}**. "
-                            "Kita bisa brainstorming atau debat santai di sini.",
-                            allowed_mentions=discord.AllowedMentions(
-                                everyone=False,
-                                users=[message.author],
-                                roles=False,
-                                replied_user=False,
-                            ),
-                        )
-                        is_music_topic_thread = True
-                    except discord.HTTPException as error:
-                        await message.reply(
-                            f"⚠️ Gagal membuat thread musik: {error}",
-                            mention_author=False,
-                        )
-                        return
-
         ref_context, ref_attachments = await self.extract_referenced_and_forwarded_context(message)
         all_attachments = list(message.attachments) + ref_attachments
 
@@ -4040,8 +3958,6 @@ class YukinoshitaBot(discord.Client):
 
         if (
             not is_dm
-            and not is_music_topic_thread
-            and music_topic_request is None
             and raw_prompt
             and not all_attachments
             and not ref_context
@@ -4051,28 +3967,7 @@ class YukinoshitaBot(discord.Client):
                 await message.reply(instant_plan_reply, mention_author=False)
                 return
 
-        if music_topic_request is not None:
-            mode, topic = music_topic_request
-            if mode == "genre":
-                combined_prompt = (
-                    "Buat genre overview untuk lagu berikut. Identifikasi artis/versi "
-                    "yang dimaksud sebelum menyimpulkan; jika judulnya ambigu, nyatakan "
-                    "asumsi atau tanyakan klarifikasi. Bahas genre utama dan subgenre, "
-                    "groove/tempo, instrumen dan sound design, harmoni/melodi, struktur "
-                    "aransemen, karakter produksi/mix, serta teknik yang bisa dipelajari "
-                    "produser. Pisahkan fakta yang terverifikasi dari interpretasi.\n\n"
-                    f"Judul lagu: {topic}"
-                )
-            else:
-                combined_prompt = (
-                    "Mulai diskusi brainstorming/debat santai dengan Miria sebagai "
-                    "sesama penikmat dan produser musik. Tanggapi topik secara bernuansa, "
-                    "berikan argumen atau ide yang konkret, dan boleh berbeda pendapat "
-                    "secara sopan. Ini obrolan untuk eksplorasi, bukan instruksi kerja "
-                    "atau pengingat tugas.\n\n"
-                    f"Topik: {topic}"
-                )
-        elif ref_context:
+        if ref_context:
             combined_prompt = (
                 f"{ref_context}\n\n"
                 f"[Komentar/Instruksi Pengguna Terkait Pesan di Atas]:\n"
@@ -4082,14 +3977,6 @@ class YukinoshitaBot(discord.Client):
             combined_prompt = raw_prompt or ("[Lampiran dikirim]" if all_attachments else "Halo.")
 
         server_fb = get_server_context(message.guild.id) if message.guild else ""
-        if is_music_topic_thread or music_topic_request is not None:
-            music_context = (
-                "Konteks thread ini: Miria adalah produser musik. Bantu eksplorasi "
-                "referensi, ide produksi, dan perspektif musik dengan gaya kolaboratif. "
-                "Percakapan dapat berupa brainstorming atau debat santai; jangan "
-                "mengaitkan respons ke pekerjaan lain atau menekan pengguna."
-            )
-            server_fb = "\n\n".join(part for part in (server_fb, music_context) if part)
         if message.guild is not None:
             # Also seed member directory from recent channel messages so mentions work without privileged members intent
             try:
@@ -4115,14 +4002,14 @@ class YukinoshitaBot(discord.Client):
         found_web_images: list[tuple[str, bytes]] = []
 
         contents_coro = self.build_conversation_contents(
-            channel_id=response_channel.id,
+            channel_id=message.channel.id,
             user_id=message.author.id,
             prompt_text=combined_prompt,
             attachments=all_attachments,
         )
         channel_ctx_coro = (
             fetch_recent_channel_context(message.channel, before_message=message, limit=25)
-            if (message.guild is not None and not is_dm and not is_music_topic_thread)
+            if (message.guild is not None and not is_dm)
             else asyncio.sleep(0, result="")
         )
         image_search_coro = (
@@ -4155,7 +4042,7 @@ class YukinoshitaBot(discord.Client):
             )
             link_ctx = f"{link_ctx}\n\n{img_note}".strip() if link_ctx else img_note
 
-        async with response_channel.typing():
+        async with message.channel.typing():
             try:
                 if is_dm and not is_owner_dm:
                     reply_text = await generate_dm_reply(
@@ -4196,21 +4083,10 @@ class YukinoshitaBot(discord.Client):
                     users=True if message.guild is not None else False,
                     replied_user=False,
                 )
-                send_initial = (
-                    (
-                        lambda txt: message.reply(
-                            txt,
-                            mention_author=False,
-                            allowed_mentions=safe_allowed_mentions,
-                        )
-                    )
-                    if response_channel.id == message.channel.id
-                    else (
-                        lambda txt: response_channel.send(
-                            txt,
-                            allowed_mentions=safe_allowed_mentions,
-                        )
-                    )
+                send_initial = lambda txt: message.reply(
+                    txt,
+                    mention_author=False,
+                    allowed_mentions=safe_allowed_mentions,
                 )
                 sent_reply_message_ids: list[str] = []
 
@@ -4224,7 +4100,7 @@ class YukinoshitaBot(discord.Client):
                 reply_text = await generate_and_stream(
                     base_contents=base_contents,
                     send_initial=send_initial_and_track,
-                    send_followup=lambda txt: response_channel.send(
+                    send_followup=lambda txt: message.channel.send(
                         txt,
                         allowed_mentions=safe_allowed_mentions,
                     ),
@@ -4247,7 +4123,7 @@ class YukinoshitaBot(discord.Client):
                     guild_id=message.guild.id if message.guild else None,
                     guild_obj=message.guild,
                     channel_context=channel_ctx,
-                    send_files=lambda files: response_channel.send(
+                    send_files=lambda files: message.channel.send(
                         files=files,
                         allowed_mentions=safe_allowed_mentions,
                     ),
@@ -4264,19 +4140,19 @@ class YukinoshitaBot(discord.Client):
                         discord.File(io.BytesIO(img_bytes), filename=img_name)
                         for img_name, img_bytes in found_web_images
                     ]
-                    await response_channel.send(
+                    await message.channel.send(
                         files=discord_files,
                         allowed_mentions=safe_allowed_mentions,
                     )
                 self.append_history(
-                    response_channel.id,
+                    message.channel.id,
                     message.author.id,
                     "user",
                     combined_prompt,
                     discord_message_id=str(message.id),
                 )
                 self.append_history(
-                    response_channel.id,
+                    message.channel.id,
                     message.author.id,
                     "model",
                     reply_text,
@@ -4304,7 +4180,7 @@ class YukinoshitaBot(discord.Client):
                             f"({type(send_error).__name__})."
                         )
                 else:
-                    await response_channel.send(f"⚠️ {e}")
+                    await message.channel.send(f"⚠️ {e}")
 
 
 class DMReplyReviewView(discord.ui.View):
@@ -5494,7 +5370,6 @@ async def slash_bantuan(interaction: discord.Interaction):
         "• **Update Progres Instan (0 Token):** `@Yukinoshita` dengan progres kerja (misal: `Screening 69 item 1 jam @Yukinoshita`, `Audit DB 40 item 2 jam @Yukinoshita`, atau `Arrival CN 15 item 1 jam @Yukinoshita`).\n"
         "• `/plan aksi:Set Channel D2D` — Atur channel tujuan laporan otomatis jam 19:00 WIB.\n"
         "• Reminder makan siang, istirahat sore, dan waktu pulang dikirim ke server yang terdaftar pada konfigurasi bot.\n"
-        "• Di server Miria SS: mention `genre overview <judul lagu>` atau `bahas <topik>` untuk membuat thread publik; diskusi di thread dijawab otomatis. Mention `tutup thread` untuk menutupnya.\n"
         "• DM yang dimulai atau dimulai ulang melalui `/dm_mulai` ditanggapi otomatis oleh Yukinoshita sebagai dirinya sendiri. Sesi izin lama tetap meminta persetujuan Miria sampai dimulai ulang.\n"
         "• Yukinoshita mengirim pengingat privat setelah percakapan DM tidak aktif 3 hari, tanpa menutupnya otomatis.\n"
         "• `/dm_mulai` — Mulai percakapan DM langsung antara Yukinoshita dan satu user.\n"
