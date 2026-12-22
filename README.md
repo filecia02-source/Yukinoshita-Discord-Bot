@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/0-hero.png" alt="Yukinoshita: Personal Image Manager untuk tim DB Image Kyou" width="100%"></p>
+<p align="center"><img src="docs/0-hero.png" alt="Yukinoshita memeriksa gambarnya, kamu yang memutuskan" width="100%"></p>
 
 <h1 align="center">Yukinoshita</h1>
 
