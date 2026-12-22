@@ -2,7 +2,7 @@
 
 <h1 align="center">Yukinoshita</h1>
 
-<p align="center"><b>Asisten yang menilai gambar produk di kyou.id, memberi saran Checked atau Revision,<br>dan menandainya setelah kamu setujui</b></p>
+<p align="center"><b>Yukinoshita memeriksa gambarnya. Kamu yang memutuskan.</b><br>Auto Skim untuk kyou.id, progress KPI, dan laporan harian, semuanya dari Discord.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Tests-128%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 128 passing">
@@ -26,43 +26,50 @@
 
 ---
 
-Yukinoshita terdiri dari bot Discord dan extension Chrome untuk pekerjaan DB Image di Kyou. Fitur utamanya
-**Auto Skim**: memeriksa gambar utama figure, Nendoroid, merch, dan manga, lalu menyarankan **Checked** atau
-**Revision** beserta alasannya.
+Mengecek ratusan gambar produk satu per satu itu melelahkan, dan yang keliru gampang terlewat. Yukinoshita membuka
+halamannya, memeriksa tiap gambar utama, lalu menyarankan **Checked** atau **Revision** lengkap dengan alasannya. Kamu
+tinggal mengecek dan menyetujui.
+
+- **Skim per kategori.** Figure, Nendoroid, merch, dan manga, masing-masing dengan standarnya sendiri.
+- **Kamu pegang keputusan akhir.** Tidak ada item yang ditandai sebelum kamu setujui.
+- **Laporan terisi sendiri.** Jumlah Checked dan Revision langsung masuk ke D2D jam 19:00.
+
+Bentuknya bot Discord dan extension Chrome, dibuat untuk pekerjaan DB Image di Kyou.
 
 ## Auto Skim
 
 ![Alur Auto Skim dari Discord sampai laporan, beserta pengamannya](docs/3-cara-kerja.png)
 
-### 1. Saran muncul di kartu kyou.id
+### 1. Pilih kategori, sisanya jalan sendiri
 
-Yukinoshita membuka jendela Chrome sendiri untuk kategori yang dipilih dan pindah halaman sendiri. Kamu tetap
-bisa bekerja di tabmu.
+Satu perintah di Discord, lalu Yukinoshita membuka jendela Chrome-nya sendiri, menilai semua kartu, dan pindah ke
+halaman berikutnya. Tabmu tidak diganggu.
 
 ![Jendela Yukinoshita dengan saran Revision, Checked, dan ragu di kartu item](docs/1-mode-saran.png)
 
 | Warna | Arti |
 | --- | --- |
-| Oranye | Saran **Revision**, lengkap dengan alasannya |
-| Hijau | Saran **Checked**, gambar sudah sesuai standar |
-| Abu-abu | **Ragu**, cek dan tandai sendiri |
+| Oranye | **Revision**: ada yang perlu diperbaiki, alasannya tertulis di kartu |
+| Hijau | **Checked**: gambar sudah sesuai standar |
+| Abu-abu | **Ragu**: Yukinoshita tidak yakin, jadi kamu yang memutuskan |
 
-### 2. Setujui atau tolak di riwayat
+### 2. Cek sekilas, setujui sekaligus
 
-Semua saran terkumpul di satu halaman yang memperbarui diri. Saring per kategori, tanggal, atau alasan, lalu setujui
-atau tolak beberapa item sekaligus. Alasan Revision yang tidak cocok bisa dibuang dulu.
+Semua saran terkumpul di satu halaman. Saring per kategori, tanggal, atau alasan, pilih yang sudah kamu cek, lalu
+setujui atau tolak bersamaan. Ada alasan yang kurang pas? Klik untuk membuangnya.
 
 ![Halaman riwayat disaring ke Acrylic Stand dengan tiga item dipilih](docs/2-riwayat.png)
 
-Setelah disetujui, tab pekerja di belakang menandainya di kyou.id satu per satu.
+Begitu disetujui, tab pekerja menandainya di kyou.id satu per satu. Kamu bisa lanjut mengecek yang lain.
 
 ![Status antrean tab pekerja di kartu item](docs/5-tab-pekerja.png)
 
-Item yang **ragu** punya tab sendiri. Setelah dicek, klik **Checked**, atau pilih alasannya lalu klik **Revision**.
+Yang meragukan tidak ditebak. Item **ragu** menunggu di tab sendiri: klik **Checked**, atau pilih alasannya lalu klik
+**Revision**.
 
 ![Tab Ragu dengan tombol Checked, Revision, dan pilihan alasan](docs/6-ragu.png)
 
-### 3. Yang dinilai
+### 3. Tiap kategori punya standarnya
 
 ![Contoh gambar yang sesuai standar dan yang perlu diperbaiki untuk tiap kategori](docs/4-standar.png)
 
@@ -148,10 +155,12 @@ Butuh PC Windows, Python 3.13, dan Chrome yang sudah login ke kyou.id.
 
 ## Tanya data lewat obrolan
 
-Mention `@Yukinoshita`, kirim DM, atau pakai `/tanya`. Jawabannya memakai data terbaru dari database, khusus untuk
-pemilik bot:
+Tidak perlu hafal perintah. Mention `@Yukinoshita`, kirim DM, atau pakai `/tanya`, lalu tanya seperti ke teman kerja.
+Jawabannya memakai data terbaru, dan hanya untuk pemilik bot.
 
 ![Contoh tanya jawab data skim di Discord](docs/9-obrolan.png)
+
+Coba tanyakan:
 
 - `minta data screening terbaru`
 - `kemarin aku nandain berapa? kategori apa aja`
@@ -160,14 +169,16 @@ pemilik bot:
 - `masih ada yang ragu ga?`
 - `progress hari ini sudah berapa?`
 
-Jumlah dan daftar item dihitung oleh kode, lalu Yukinoshita yang menjelaskannya. Lewat obrolan dia tidak bisa memulai
-skim atau menandai item. Untuk itu tetap pakai `/skim` dan halaman riwayat.
+Angkanya dihitung oleh kode, AI hanya menyusun kalimatnya. Untuk memulai skim atau menandai item, tetap pakai `/skim`
+dan halaman riwayat.
 
 ### Progress KPI
 
-`/progress` menampilkan angka dari halaman Image Review di `team.kyou.id`: persen target, jumlah item, pace, dan
-proyeksi akhir hari. Extension membacanya dari tab yang kamu buka, jadi biarkan tab itu terbuka. Kalau datanya sudah
-lama, jam terakhirnya ikut ditulis.
+Sudah sampai mana hari ini, dan masih terkejar atau tidak? Ketik `/progress` untuk melihat persen target, jumlah item,
+pace, dan proyeksi akhir hari.
+
+Angkanya dibaca extension dari halaman Image Review di `team.kyou.id`, jadi biarkan tab itu terbuka. Kalau datanya
+sudah lama, jam terakhirnya ikut ditulis.
 
 ![Contoh hasil /progress dan riwayat KPI di Discord](docs/7-progress.png)
 
@@ -177,6 +188,8 @@ lama, jam terakhirnya ikut ditulis.
   yang tetap terlihat. Matikan dengan `/progress pengingat:Mati`.
 
 ## Fitur Discord lainnya
+
+Hal rutin yang tidak perlu kamu ingat lagi:
 
 ![Contoh pengingat KPI, akurasi mingguan, dan laporan D2D yang dikirim otomatis](docs/8-otomatis.png)
 
