@@ -306,7 +306,7 @@
     button.click();
     const mark = await Promise.race([confirmed, wait(CONFIRM_TIMEOUT * 1.5)]);
     awaiting.delete(itemId);
-    if (popups().length) throw new Error(`kyou.id membuka jendela tak terduga untuk #${itemId}, cek tab pekerja`);
+    if (popups().length) throw new Error(`kyou.id membuka jendela tak terduga untuk #${itemId}, cek jendela Yukinoshita`);
     if (mark?.status !== "checked") throw new Error(`kyou.id belum mengonfirmasi #${itemId}, cek kartunya`);
     return "ditandai";
   }
@@ -529,12 +529,12 @@
   async function runWorker(job) {
     const done = (ok, message, { notFound = false, siteMark = "" } = {}) => {
       notice = message;
-      show(`Tab pekerja #${job.itemId}: ${message}`);
+      show(`Yukinoshita #${job.itemId}: ${message}`);
       return chrome.runtime
         .sendMessage({ route: "workerDone", itemId: job.itemId, ok, message, notFound, siteMark })
         .catch(() => {});
     };
-    show(`Tab pekerja: mencari #${job.itemId}…`);
+    show(`Yukinoshita: mencari #${job.itemId}…`);
     const card = await until(() => readCards().get(job.itemId), 20000);
     if (!card) return done(false, "tidak ketemu di hasil pencarian, semua kata kunci sudah dicoba", { notFound: true });
     if (card.data.marked)
@@ -543,7 +543,7 @@
       return done(false, "gambarnya sudah berubah sejak dinilai, cek sendiri");
     card.root.scrollIntoView({ block: "center" });
     const checked = job.status === "checked";
-    show(`Tab pekerja: menandai #${job.itemId} ${checked ? "Checked" : `Revision (${job.reasons.join(", ")})`}…`);
+    show(`Yukinoshita: menandai #${job.itemId} ${checked ? "Checked" : `Revision (${job.reasons.join(", ")})`}…`);
     submitting = true;
     try {
       const result = checked ? await markChecked(job.itemId) : await markRevision(job.itemId, job.reasons, true);

@@ -1835,7 +1835,7 @@ class SkimAgent:
                 self.auto_marks.set_state(item_id, "gagal", message)
                 self._auto_failures += 1
                 if payload.get("closed") is True:
-                    self.stop_auto("tab pekerja ditutup")
+                    self.stop_auto("jendela penanda Yukinoshita ditutup")
                 elif self._auto_failures >= auto_mark.MAX_FAILURES:
                     self.stop_auto(f"dihentikan setelah {self._auto_failures} kali gagal: {message}")
         return web.json_response(self._state())

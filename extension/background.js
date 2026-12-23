@@ -124,7 +124,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 // jobs: { [itemId]: { itemId, name, reasons, status: menunggu|proses|ok|gagal, message } }
 const JOBS_KEY = "jobs";
 const WORKER_KEY = "worker"; // { tabId, windowId, itemId }
-const WORKER_CLOSED = "tab pekerja ditutup";
+const WORKER_CLOSED = "jendela penanda Yukinoshita ditutup";
 let lock = Promise.resolve();
 const locked = (work) => (lock = lock.then(work, work));
 const readJobs = async () => (await chrome.storage.session.get(JOBS_KEY))[JOBS_KEY] || {};

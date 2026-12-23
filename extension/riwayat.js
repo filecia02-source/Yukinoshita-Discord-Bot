@@ -56,8 +56,8 @@ const TABS = [
     match: needsApproval,
     title: "Saran Revision dan Checked yang menunggu persetujuanmu",
     text:
-      "Cek gambarnya. Untuk Revision, klik alasan yang tidak cocok untuk membuangnya. Tekan Setujui, lalu tab pekerja " +
-      "kyou.id di jendela belakang menandainya persis seperti kamu menekan tombolnya. Tolak kalau sarannya salah.",
+      "Cek gambarnya. Untuk Revision, klik alasan yang tidak cocok untuk membuangnya. Tekan Setujui, lalu Yukinoshita " +
+      "menandainya di kyou.id dari jendela belakang, persis seperti kamu menekan tombolnya. Tolak kalau sarannya salah.",
   },
   {
     key: "revision",
@@ -79,7 +79,7 @@ const TABS = [
     match: needsDecision,
     title: "Yukinoshita tidak yakin, kamu yang memutuskan",
     text:
-      "Cek gambarnya, lalu tekan Checked, atau pilih alasannya dan tekan Revision. Tab pekerja kyou.id yang menandainya. " +
+      "Cek gambarnya, lalu tekan Checked, atau pilih alasannya dan tekan Revision. Yukinoshita yang menandainya di kyou.id. " +
       "Yang sudah ditandai pindah dari sini.",
   },
   {
@@ -340,7 +340,7 @@ function card(i) {
   if (auto) body.append(auto);
 
   const job = jobs[i.itemId];
-  const JOB_TEXT = { menunggu: "⏳ Menunggu giliran tab pekerja", proses: "🔄 Sedang ditandai…", ok: "✅", gagal: "❌ Gagal:" };
+  const JOB_TEXT = { menunggu: "⏳ Menunggu giliran Yukinoshita", proses: "🔄 Sedang ditandai…", ok: "✅", gagal: "❌ Gagal:" };
   if (job) body.append(node("div", `job ${job.status}`, `${JOB_TEXT[job.status] || job.status} ${job.message || ""}`.trim()));
   body.append(actions(i));
   box.append(body);

@@ -51,9 +51,9 @@ satu per satu maupun sekaligus.
 
 ![Halaman riwayat kategori Badge dengan tiga item dicentang](docs/2-riwayat.png)
 
-Item yang disetujui ditandai di kyou.id oleh tab pekerja, satu per satu.
+Item yang disetujui ditandai di kyou.id oleh Yukinoshita, satu per satu.
 
-![Status antrean tab pekerja di kartu item](docs/5-tab-pekerja.png)
+![Status antrean penandaan Yukinoshita di kartu item](docs/5-tab-pekerja.png)
 
 Item ragu tidak diberi saran. Sebabnya ditulis di kartu, dan staf yang memilih Checked atau Revision.
 
@@ -196,7 +196,7 @@ Opsi untuk `aksi:Mulai`:
 | `mode:Bayangan` | Saran disembunyikan, untuk menguji akurasi |
 | `mode:Belajar kategori baru` | Mencatat gambar dan tanda yang sudah ada, tanpa menilai |
 
-Jangan minimize jendela Yukinoshita dan tab pekerja, karena Chrome memperlambat tab yang tidak terlihat.
+Jangan minimize jendela Yukinoshita, karena Chrome memperlambat tab yang tidak terlihat.
 
 ## Pemasangan
 
