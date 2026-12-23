@@ -518,12 +518,29 @@ class MerchTests(unittest.TestCase):
         self.assertEqual(measure(12), "redup")
 
     def test_conflicts_go_to_human(self) -> None:
-        self.assertEqual(self.verdict(orange="redup").status, "ragu")
         self.assertEqual(self.verdict(latar="meja").status, "ragu")
         self.assertEqual(self.verdict(foto="resmi", latar="meja").status, "ragu")
         self.assertEqual(self.verdict(orange="bukan", foto="resmi").status, "ragu")  # kemasan menyentuh tepi
         self.assertEqual(self.verdict(orange="").status, "ragu")
         self.assertEqual(self.verdict(keyakinan=0.3, latar="meja", orange="redup").status, "ragu")
+
+    def test_dark_studio_paper_is_checked_with_approval(self) -> None:
+        def verdict(category: str, orange: str = "redup", count: int = 3, **changes) -> skim.Verdict:
+            item = skim.parse_item(card(imageCount=count, category=category))
+            return skim.decide(item, merch_seen(**changes), skim.ImageFacts(orange=orange))
+
+        for category in ("Keychain", "Badge", "Acrylic Stand", "Miscellaneous"):
+            for orange in ("redup", "bukan"):
+                result = verdict(category, orange)
+                self.assertEqual((result.status, result.manual), ("checked", True), category)
+                self.assertIn("tidak oranye terang", result.note)
+        for category in ("Japanese Manga", "Plush"):
+            self.assertEqual(verdict(category).status, "ragu", category)
+        self.assertEqual(verdict("Badge", latar="oranye_kain").reasons, (skim.BAD_MAIN,))
+        self.assertEqual(verdict("Badge", count=1).reasons, (skim.ONLY_ONE,))
+        self.assertEqual(verdict("Badge", keyakinan=0.3).status, "ragu")
+        self.assertEqual(verdict("Badge", kualitas="ragu").status, "ragu")
+        self.assertFalse(verdict("Badge", orange="studio").manual)
 
     def test_figure_observation_for_merch_is_unsure(self) -> None:
         item = skim.parse_item(card(category="Badge"))

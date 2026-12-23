@@ -195,6 +195,7 @@ class Verdict:
     status: str  # "checked" | "revision" | "ragu"
     reasons: tuple[str, ...] = ()
     note: str = ""
+    manual: bool = False  # Checked yang tetap harus disetujui pemilik, tidak boleh otomatis
 
 
 @dataclass(frozen=True)
@@ -347,9 +348,9 @@ def _decide_image(
     return decide_figure(item, seen if isinstance(seen, Observation) else None, facts, gallery)
 
 
-def _finish(reasons: list[str], notes: list[str], unsure: bool) -> Verdict:
+def _finish(reasons: list[str], notes: list[str], unsure: bool, manual: bool = False) -> Verdict:
     status = "revision" if reasons else "ragu" if unsure else "checked"
-    return Verdict(status, tuple(reasons), "; ".join(notes))
+    return Verdict(status, tuple(reasons), "; ".join(notes), manual)
 
 
 def volume_in_name(name: str) -> Optional[int]:
@@ -366,6 +367,12 @@ def official_main(seen: MerchObservation, facts: ImageFacts) -> bool:
     )
 
 
+# Kategori yang latar studionya boleh dipercaya dari AI walaupun warna tepinya tidak oranye terang. Uji 23 Des:
+# semua item seperti ini di sini ditandai Checked, dan foto berlatar kain selalu dikenali AI sebagai kain.
+# Japanese Manga tidak ikut: 4 dari 4 ternyata berlatar dinding gelap atau meja. Plush belum ada datanya.
+TRUSTED_STUDIO = ("keychain", "badge", "acrylic stand", "miscellaneous")
+
+
 def decide_merch(
     item: SkimItem, seen: Optional[MerchObservation], facts: ImageFacts = ImageFacts(),
     gallery: Optional[Gallery] = None,
@@ -376,7 +383,7 @@ def decide_merch(
     """
     reasons: list[str] = [ONLY_ONE] if item.image_count == 1 else []
     notes: list[str] = []
-    unsure = False
+    unsure = manual = False
     if facts.bars:
         reasons.append(BAD_MAIN)
         notes.append("ada pita hitam di tepi")
@@ -414,7 +421,10 @@ def decide_merch(
         # gambar resmi. Uji Keychain 22 Des: 53 dari 53 item seperti ini ditandai Checked.
         background_bad = not studio and seen.latar in ("oranye_kain", "meja", "lain") or facts.orange in ("redup", "bukan")
         if seen.latar == "oranye_studio" and facts.orange in ("redup", "bukan"):
-            unsure = True
+            if item.category.lower() in TRUSTED_STUDIO:
+                manual = True
+            else:
+                unsure = True
             notes.append("AI bilang latar studio, tapi warnanya tidak oranye terang")
         elif facts.orange == "rata" and not studio or studio and seen.latar in ("oranye_kain", "meja"):
             unsure = True
@@ -458,7 +468,7 @@ def decide_merch(
             notes.append("nama tidak cocok")
     if seen.catatan.strip():
         notes.append(seen.catatan.strip()[:200])
-    return _finish(reasons, notes, unsure)
+    return _finish(reasons, notes, unsure, manual)
 
 
 def decide_mini(
@@ -1773,6 +1783,7 @@ class SkimAgent:
         if (
             not self.auto
             or verdict.status != "checked"
+            or verdict.manual
             or item.image_count < 2
             or item.category != self.target_category
             or item.item_id not in getattr(self._judge, "names_ok", ())

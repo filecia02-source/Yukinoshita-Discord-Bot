@@ -89,6 +89,14 @@ class AutoMarkTests(unittest.IsolatedAsyncioTestCase):
         row = next(r for r in self.store.history() if r["itemId"] == 1)
         self.assertEqual((row["mark"], row["markSource"], row["auto"]), ("checked", "otomatis", "ditandai"))
 
+    async def test_dark_studio_paper_waits_for_approval(self) -> None:
+        self.judge.orange = "redup"
+        for auto in ("checked", "uji"):
+            state = await self.skim({"item_id": 1}, auto=auto)
+            self.assertIsNone(state["autoMark"])
+            row = next(r for r in self.store.history() if r["itemId"] == 1)
+            self.assertEqual((row["status"], row["auto"], row["mark"]), ("checked", None, None))
+
     async def test_off_by_default_and_not_for_other_categories(self) -> None:
         self.assertIsNone((await self.skim({"item_id": 1}, auto=""))["autoMark"])
         for category in ("Japanese Manga", "Plush", "Nendoroid"):

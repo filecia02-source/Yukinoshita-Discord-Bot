@@ -5,7 +5,7 @@
 <p align="center">Bot Discord dan extension Chrome untuk pekerjaan DB Image di Kyou:<br>skim gambar produk kyou.id, progress KPI, dan laporan D2D.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-161%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 161 passing">
+  <img src="https://img.shields.io/badge/Tests-163%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 163 passing">
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
   <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
   <img src="https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3">
@@ -85,6 +85,8 @@ dijalankan sekaligus lewat `4 merch berurutan`, `Prize + Scale Figure berurutan`
 
 AI hanya melaporkan isi gambar. Keputusannya dibuat kode berdasarkan aturan kategori. Untuk merch, kode juga mengukur
 warna latarnya. Kalau hasil keduanya bertentangan, item masuk ragu.
+Satu pengecualian: latar studio yang warnanya kurang terang di Keychain, Badge, Acrylic Stand, dan Miscellaneous disarankan
+Checked, tapi selalu menunggu persetujuan.
 
 | Alasan Revision | Artinya |
 | --- | --- |
