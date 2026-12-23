@@ -1829,15 +1829,17 @@ class SkimAgent:
             self.stop_auto(f"dimatikan karena #{item_id} ternyata salah")
 
     async def _handle_auto(self, request: web.Request) -> web.Response:
-        """Hasil tab pekerja untuk satu item otomatis."""
+        """Hasil tab pekerja untuk satu item otomatis, atau tanda lama yang ditemukan di item yang kamu setujui."""
         payload = await _read_json(request)
         item_id = payload.get("itemId")
         if type(item_id) is not int:
             return web.json_response({"error": "itemId tidak valid"}, status=400)
         message = str(payload.get("message") or "")[:200]
+        found = payload.get("mark") in ("checked", "revision")
+        if found:
+            self.auto_marks.set_site_mark(item_id, payload["mark"])
         if self.auto_marks.state(item_id) == "antre":
-            if payload.get("mark") in ("checked", "revision"):
-                self.auto_marks.set_site_mark(item_id, payload["mark"])
+            if found:
                 self.auto_marks.set_state(item_id, "batal", "sudah punya tanda")
             elif payload.get("ok") is True:
                 self.auto_marks.set_state(item_id, "ditandai")

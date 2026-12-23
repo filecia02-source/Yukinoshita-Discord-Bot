@@ -101,6 +101,9 @@
     return names.length > 0 && names.every((n) => SUPPORTED.has(n));
   };
 
+  // Tanda Revision di kyou.id hanya menampilkan alasannya, misalnya "⚠ Bad Main Image, Image only 1".
+  const markStatusOf = (text) => (/checked/i.test(text) ? "checked" : /⚠|revision/i.test(text) ? "revision" : "");
+
   // Kartu = leluhur terdekat dari tombol tanda yang punya tautan item dan gambar.
   function readCards() {
     const cards = new Map();
@@ -132,7 +135,7 @@
           stock: stockFilter(),
           preorder: !/ready\s*stock/i.test(root.textContent) && (/pre[\s-]?order/i.test(root.textContent) || /\bPO\b/.test(root.textContent)),
           marked: Boolean(mark),
-          markStatus: mark?.textContent.match(/checked|revision/i)?.[0].toLowerCase() || "",
+          markStatus: mark ? markStatusOf(mark.textContent) : "",
           markDetail: mark ? `${mark.textContent.trim()} | ${mark.title}` : "",
         },
       });
@@ -537,8 +540,11 @@
     show(`Yukinoshita: mencari #${job.itemId}…`);
     const card = await until(() => readCards().get(job.itemId), 20000);
     if (!card) return done(false, "tidak ketemu di hasil pencarian, semua kata kunci sudah dicoba", { notFound: true });
+    // Tombolnya bertanda, tapi bukan Checked atau Revision: jangan diubah dan jangan dianggap selesai.
+    if (card.data.marked && !card.data.markStatus)
+      return done(false, `di kyou.id sudah ada tanda lain: "${card.data.markDetail.slice(0, 120)}". Tidak diubah, cek di sana`);
     if (card.data.marked)
-      return done(true, `sudah punya tanda (${card.data.markStatus || "?"}), dilewati`, { siteMark: card.data.markStatus });
+      return done(true, `sudah ditandai ${card.data.markStatus === "checked" ? "Checked" : "Revision"} di kyou.id, tidak diubah`, { siteMark: card.data.markStatus });
     if (job.auto && (card.data.imageUrl !== job.imageUrl || card.data.imageCount !== job.imageCount))
       return done(false, "gambarnya sudah berubah sejak dinilai, cek sendiri");
     card.root.scrollIntoView({ block: "center" });

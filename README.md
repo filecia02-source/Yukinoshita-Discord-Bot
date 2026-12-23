@@ -5,7 +5,7 @@
 <p align="center">Bot Discord dan extension Chrome untuk pekerjaan DB Image di Kyou:<br>skim gambar produk kyou.id, progress KPI, dan laporan D2D.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-163%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 163 passing">
+  <img src="https://img.shields.io/badge/Tests-164%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 164 passing">
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
   <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
   <img src="https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3">
@@ -145,9 +145,10 @@ Checked, tapi selalu menunggu persetujuan.
 - Untuk 43 Badge dan 14 Keychain, staf memutuskan setelah melihat sarannya. Sisanya sudah bertanda sebelum dinilai.
 - Uji langsung pertama: 10 Keychain ditandai otomatis, dan semuanya benar setelah dicek staf.
 
-**Saran Revision lebih sering meleset.** Dari 194 saran yang bisa dibandingkan di hari yang sama, 52 cocok. Dari 142 yang
-tidak cocok, 128 adalah item yang sudah bertanda Checked di kyou.id, dan 65 di antara 142 itu dinilai masih memakai gambar
-resmi. Karena itu Revision tidak pernah otomatis.
+**Saran Revision lebih sering meleset.** Dari 224 saran yang bisa dibandingkan di hari yang sama, 87 cocok. Dari 137 yang
+tidak cocok, 128 adalah item yang sudah bertanda Checked di kyou.id, dan 61 di antara 137 itu dinilai masih memakai gambar
+resmi. Karena itu Revision tidak pernah otomatis. Tanda Revision lama di kyou.id belum terbaca saat uji ini, jadi hampir
+semua pembanding lamanya bertanda Checked.
 
 <details>
 <summary><b>Uji sebelumnya, 21 sampai 22 Desember 2026</b></summary>

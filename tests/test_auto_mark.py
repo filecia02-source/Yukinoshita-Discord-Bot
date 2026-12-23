@@ -97,6 +97,15 @@ class AutoMarkTests(unittest.IsolatedAsyncioTestCase):
             row = next(r for r in self.store.history() if r["itemId"] == 1)
             self.assertEqual((row["status"], row["auto"], row["mark"]), ("checked", None, None))
 
+    async def test_old_site_mark_found_while_approving_is_recorded(self) -> None:
+        self.judge.answers = {1: {"placeholder": True}}
+        await self.skim({"item_id": 1}, auto="")
+        await self.post(self.agent._handle_auto, {"itemId": 1, "ok": True, "mark": "revision"})
+        row = next(r for r in self.store.history() if r["itemId"] == 1)
+        self.assertEqual((row["status"], row["siteMark"], row["mark"], row["auto"]), ("revision", "revision", None, None))
+        await self.post(self.agent._handle_auto, {"itemId": 1, "ok": True, "mark": "lain"})
+        self.assertEqual(self.store.history()[0]["siteMark"], "revision")
+
     async def test_off_by_default_and_not_for_other_categories(self) -> None:
         self.assertIsNone((await self.skim({"item_id": 1}, auto=""))["autoMark"])
         for category in ("Japanese Manga", "Plush", "Nendoroid"):

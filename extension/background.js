@@ -275,7 +275,8 @@ const finishJob = (itemId, ok, message, siteMark = "") =>
     job.message = String(message || "").slice(0, 200);
     job.siteMark = siteMark;
     await chrome.storage.session.set({ [JOBS_KEY]: jobs });
-    return job.auto ? job : null;
+    // Tanda yang ternyata sudah ada juga dicatat bot, supaya itemnya keluar dari daftar persetujuan.
+    return job.auto || siteMark ? job : null;
   })
     .then((auto) => auto && reportAuto(auto).catch(() => {}))
     .then(() => setTimeout(nextJob, 800));
