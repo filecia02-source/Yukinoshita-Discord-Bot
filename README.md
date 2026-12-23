@@ -19,8 +19,8 @@
   <a href="#standar-per-kategori">Standar per kategori</a> •
   <a href="#hasil-uji">Hasil uji</a> •
   <a href="#perintah-skim">Perintah</a> •
-  <a href="#pemasangan">Pemasangan</a> •
   <a href="#fitur-discord">Fitur Discord</a> •
+  <a href="#pemasangan">Pemasangan</a> •
   <a href="#keamanan-dan-privasi">Privasi</a>
 </p>
 
@@ -201,25 +201,6 @@ Opsi untuk `aksi:Mulai`:
 
 Jangan minimize jendela Yukinoshita, karena Chrome memperlambat tab yang tidak terlihat.
 
-## Pemasangan
-
-Butuh PC Windows, Python 3.13, dan Chrome yang sudah login ke kyou.id.
-
-1. Buat bot di Discord Developer Portal, aktifkan **Message Content Intent**, lalu undang dengan scope `bot` dan
-   `applications.commands`.
-2. Salin `.env.example` menjadi `.env`, lalu isi `DISCORD_TOKEN`, `OWNER_ID`, `CLAUDE_CODE_OAUTH_TOKEN` (dari
-   `claude setup-token`, perlu Claude Code), dan `GEMINI_API_KEY`.
-3. Pasang dependency dan jalankan bot:
-
-   ```powershell
-   python -m pip install -r requirements.txt pillow
-   python bot.py
-   ```
-
-4. Di `chrome://extensions`, aktifkan **Developer mode**, klik **Load unpacked**, lalu pilih folder `extension/`.
-   Jalankan bot lebih dulu, karena bot yang membuat token lokal untuk extension.
-5. Di Discord, ketik `/skim aksi:Mulai kategori:Badge`.
-
 ## Fitur Discord
 
 ### Tanya data skim
@@ -258,6 +239,25 @@ capaian hari sebelumnya.
 - **Memori dan pengingat:** `/ingat`, `/memori`, `/ingetin`.
 
 Daftar lengkapnya ada di `/bantuan`.
+
+## Pemasangan
+
+Butuh PC Windows, Python 3.13, dan Chrome yang sudah login ke kyou.id.
+
+1. Buat bot di Discord Developer Portal, aktifkan **Message Content Intent**, lalu undang dengan scope `bot` dan
+   `applications.commands`.
+2. Salin `.env.example` menjadi `.env`, lalu isi `DISCORD_TOKEN`, `OWNER_ID`, `CLAUDE_CODE_OAUTH_TOKEN` (dari
+   `claude setup-token`, perlu Claude Code), dan `GEMINI_API_KEY`.
+3. Pasang dependency dan jalankan bot:
+
+   ```powershell
+   python -m pip install -r requirements.txt pillow
+   python bot.py
+   ```
+
+4. Di `chrome://extensions`, aktifkan **Developer mode**, klik **Load unpacked**, lalu pilih folder `extension/`.
+   Jalankan bot lebih dulu, karena bot yang membuat token lokal untuk extension.
+5. Di Discord, ketik `/skim aksi:Mulai kategori:Badge`.
 
 ## Struktur folder
 
