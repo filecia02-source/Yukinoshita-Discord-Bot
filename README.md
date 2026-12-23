@@ -70,9 +70,8 @@ Bawaannya mati. Kalau dinyalakan, item ditandai Checked tanpa persetujuan hanya 
 
 Cara menyalakannya:
 
-1. **Uji kering:** `/skim aksi:Mulai kategori:Keychain otomatis:Uji kering termasuk_lama:True`. Tidak ada item yang
-   ditandai. Kategori lulus kalau 25 saran Checked terakhir cocok dengan tanda staf, dan 10 item Revision terakhir
-   tidak ada yang disarankan Checked.
+1. **Uji kering** dulu sampai kategorinya lulus: `/skim aksi:Mulai kategori:Keychain otomatis:Uji kering termasuk_lama:True`.
+   Penjelasannya [di bawah](#apa-itu-uji-kering).
 2. **Nyalakan:** `/skim aksi:Mulai kategori:Keychain otomatis:Checked`. Maksimal 300 item per hari.
 3. **Periksa hasilnya** di tab **Otomatis**. Satu item ditandai **Salah** langsung mematikan fitur ini.
 
@@ -80,6 +79,27 @@ Cara menyalakannya:
 
 Tersedia untuk Keychain, Badge, Acrylic Stand, Miscellaneous, Prize Figure, dan Scale Figure. Beberapa kategori bisa
 dijalankan sekaligus lewat `4 merch berurutan`, `Prize + Scale Figure berurutan`, atau `Semua 6 kategori berurutan`.
+
+#### Apa itu uji kering?
+
+Uji kering adalah latihan sebelum Yukinoshita boleh menandai sendiri. Item dinilai seperti biasa, tapi **tidak ada yang
+ditandai di kyou.id**. Item yang seharusnya ditandai otomatis hanya diberi label "akan otomatis" di riwayat, lalu
+tebakannya dibandingkan dengan tanda staf.
+
+| Tebakan Yukinoshita | Tanda staf | Artinya |
+| --- | --- | --- |
+| Checked | Checked | Cocok |
+| Checked | Revision | Salah. Kalau fitur otomatis sudah nyala, item bermasalah ini akan lolos |
+| Revision atau ragu | Apa saja | Tidak akan ditandai otomatis, staf tetap memutuskan |
+
+Satu kategori lulus kalau dua syarat ini terpenuhi:
+
+- **25 tebakan Checked terakhir semuanya cocok** dengan tanda staf.
+- **10 item terakhir yang ditandai Revision oleh staf tidak satu pun ditebak Checked.** Ini memastikan Yukinoshita memang
+  mengenali gambar bermasalah, bukan sekadar menebak Checked terus.
+
+`termasuk_lama:True` ikut menilai item yang sudah punya tanda, jadi hasilnya langsung bisa dibandingkan. Tiap kategori
+diuji terpisah, dan yang belum lulus tidak bisa dinyalakan. Hasilnya ada di `/skim aksi:Status`.
 
 ## Standar per kategori
 
@@ -131,7 +151,7 @@ Checked, tapi selalu menunggu persetujuan.
 
 ## Hasil uji
 
-**Saran Checked, 23 Desember 2026.** Uji kering dengan aturan versi sekarang, dibandingkan dengan tanda staf:
+**Saran Checked, 23 Desember 2026.** [Uji kering](#apa-itu-uji-kering) dengan aturan versi sekarang, dibandingkan dengan tanda staf:
 
 | Kategori | Cocok | Uji kering |
 | --- | --- | --- |
