@@ -5,7 +5,7 @@
 <p align="center"><b>Yukinoshita memeriksa gambarnya. Kamu yang memutuskan.</b><br>Auto Skim untuk kyou.id, progress KPI, dan laporan harian, semuanya dari Discord.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-144%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 145 passing">
+  <img src="https://img.shields.io/badge/Tests-161%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 161 passing">
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
   <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
   <img src="https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3">
@@ -31,7 +31,8 @@ halamannya, memeriksa tiap gambar utama, lalu menyarankan **Checked** atau **Rev
 tinggal mengecek dan menyetujui.
 
 - **Skim per kategori.** Figure, Nendoroid, merch, dan manga, masing-masing dengan standarnya sendiri.
-- **Kamu pegang keputusan akhir.** Tidak ada item yang ditandai sebelum kamu setujui.
+- **Kamu pegang keputusan akhir.** Revision selalu menunggu persetujuanmu. Checked juga, kecuali kamu menyalakan
+  Checked otomatis.
 - **Laporan terisi sendiri.** Jumlah Checked dan Revision langsung masuk ke D2D jam 19:00.
 
 Bentuknya bot Discord dan extension Chrome, dibuat untuk pekerjaan DB Image di Kyou.
@@ -69,6 +70,22 @@ Yang meragukan tidak ditebak. Item **ragu** menunggu di tab sendiri: klik **Chec
 
 ![Tab Ragu dengan tombol Checked, Revision, dan pilihan alasan](docs/6-ragu.png)
 
+#### Checked otomatis (bawaannya mati)
+
+Item yang benar-benar sesuai aturan bisa ditandai Checked tanpa menunggu persetujuan. Syaratnya: tidak ada keraguan,
+nama sudah dicek, gambarnya masih sama, dan belum punya tanda. Untuk figure, Claude dan Gemini harus sama-sama setuju.
+
+1. **Uji kering dulu:** `/skim aksi:Mulai kategori:Keychain otomatis:Uji kering termasuk_lama:True`. Tidak ada yang
+   ditandai. Hasilnya dibandingkan dengan tanda yang sudah ada, dan kategori itu lulus setelah 25 cocok berturut-turut,
+   ditambah 10 item Revision terakhir yang tidak satu pun disarankan Checked.
+   Mau sekaligus? Pilih `kategori:4 merch berurutan`, `Prize + Scale Figure berurutan`, atau `Semua 6 kategori berurutan`.
+2. **Nyalakan:** `/skim aksi:Mulai kategori:Keychain otomatis:Checked`, maksimal 300 item per hari.
+3. **Cek hasilnya** di tab **Otomatis** pada halaman riwayat. Kalau satu saja salah, fitur ini mati sampai kamu
+   nyalakan lagi.
+
+Tersedia untuk Keychain, Badge, Acrylic Stand, Miscellaneous, Prize Figure, dan Scale Figure. `/skim aksi:Stop`
+langsung menghentikan antreannya. Item otomatis yang belum kamu cek tidak dihitung sebagai saran yang tepat.
+
 ### 3. Tiap kategori punya standarnya
 
 ![Contoh gambar yang sesuai standar dan yang perlu diperbaiki untuk tiap kategori](docs/4-standar.png)
@@ -90,6 +107,13 @@ Yang meragukan tidak ditebak. Item **ragu** menunggu di tab sendiri: klik **Chec
 Untuk Prize dan Scale Figure, Yukinoshita juga mengecek gambar lain di halaman itemnya kalau gambar utama belum punya
 foto belakang. Kalau ternyata ada, sarannya jadi **Revision**. Kalau fotonya serong atau
 panel di gambar utama kurang jelas, hasilnya ragu.
+
+Untuk merch yang gambar utamanya masih gambar resmi, gambar lain di halamannya juga dicek:
+
+- Ada foto fisik yang jelas: **Revision**, karena foto itu yang seharusnya jadi gambar utama.
+- Foto fisiknya tidak menjelaskan isi item, misalnya set di dalam amplop: **Checked**, gambar resmi memang yang dipakai.
+  Ini selalu menunggu persetujuanmu, tidak pernah Checked otomatis.
+- Tidak ada foto fisik: **Revision**, perlu difoto.
 
 AI hanya melaporkan apa yang terlihat. Keputusannya dibuat oleh kode, yang juga mengukur sendiri warna latar merch.
 Kalau keduanya bertentangan, hasilnya ragu.
@@ -226,7 +250,8 @@ docs/                Gambar README
 
 ## Keamanan dan privasi
 
-- Tidak ada item yang ditandai tanpa persetujuanmu, dan item yang sudah punya tanda tidak diubah.
+- Revision tidak pernah ditandai tanpa persetujuanmu. Checked otomatis hanya jalan kalau kamu nyalakan. Item yang
+  sudah punya tanda tidak diubah.
 - Extension memakai sesi login di Chrome. Password tidak disimpan.
 - Token dan data kerja hanya ada di PC (`.env`, `bot_config.json`, `data/`, `extension/config.local.json`) dan
   dikecualikan dari Git.

@@ -26,7 +26,7 @@ from google import genai
 from google.genai import types
 from .bot_telemetry import BotTelemetry
 from .chat_log import ChatLogMessage, ChatLogStore, import_discord_history, import_saved_histories
-from . import dashboard, skim_agent, work_data
+from . import auto_mark, dashboard, skim_agent, work_data
 from .claude_client import CLAUDE_MODEL, ClaudeClient, is_claude_model
 
 # ==============================================================================
@@ -3085,6 +3085,14 @@ class YukinoshitaBot(discord.Client):
             agent = skim_agent.SkimAgent(
                 store, judge, skim_agent.write_extension_config(EXTENSION_DIR)
             )
+            agent.second_judges = {
+                name: skim_agent.ImageJudge(
+                    {name: targets}, store, SKIM_RULES_FILE, _get_pair_cooldown_remaining,
+                    _record_failure_cooldown, skim_agent.max_requests_per_day(),
+                )
+                for name, targets in engines.items()
+                if targets
+            }
             await agent.start()
             self.skim = agent
         except Exception as error:
@@ -5480,6 +5488,40 @@ async def slash_progress(
     await interaction.response.send_message(text, ephemeral=True)
 
 
+def auto_problem(agent: skim_agent.SkimAgent, auto: str, mode: str, category: str, engine: str) -> str:
+    """Alasan Checked otomatis belum boleh dipakai, atau kosong kalau boleh."""
+    if mode != "saran":
+        return "Checked otomatis hanya bisa di mode Saran."
+    if category not in auto_mark.CATEGORIES:
+        return f"Checked otomatis baru untuk {', '.join(auto_mark.CATEGORIES)}. Isi opsi `kategori` dengan salah satunya."
+    if skim_agent.category_kind(category) == "figure" and not any(name != engine for name in agent.second_judges):
+        return "Figure butuh Gemini dan Haiku yang sama-sama setuju, tapi baru satu yang diatur di `.env`."
+    missing = agent.auto_marks.missing(category) if auto == "checked" else ""
+    return f"{category} belum lulus uji kering: {missing}." if missing else ""
+
+
+def start_group(
+    agent: skim_agent.SkimAgent, group: str, limit: int, include_marked: bool, mode: str, engine: str, auto: str
+) -> str:
+    """Beberapa kategori berurutan. Kategori yang belum boleh otomatis dilewati dan disebutkan alasannya."""
+    if mode != "saran":
+        return "Beberapa kategori sekaligus hanya bisa di mode Saran."
+    chosen = list(auto_mark.GROUPS[group])
+    problems = {c: auto_problem(agent, auto, mode, c, engine) for c in chosen} if auto else {}
+    ready = [c for c in chosen if not problems.get(c)]
+    skipped = "".join(f"\n- Dilewati: {problems[c]}" for c in chosen if problems.get(c))
+    if not ready:
+        return f"Belum ada kategori yang bisa dijalankan.{skipped}"
+    agent.stop_session()
+    agent._judge.engine = engine
+    agent.start_sessions(ready, limit, include_marked, auto)
+    kind = {"uji": "Uji kering Checked otomatis, tidak ada yang ditandai", "checked": "Checked otomatis nyala"}.get(auto, "Mode saran")
+    return (
+        f"**{kind}.** Berurutan di satu jendela Chrome: {', '.join(ready)}, maksimal {limit} item per kategori. "
+        f"Jendelanya jangan di-minimize. Lihat perkembangannya dengan `/skim aksi:Status`.{skipped}"
+    )
+
+
 @bot.tree.command(name="skim", description="Bantu skim kyou.id: beri saran Checked / Revision (khusus owner)")
 @app_commands.describe(
     aksi="Mulai, stop, status, laporan akurasi, atau riwayat item",
@@ -5489,6 +5531,7 @@ async def slash_progress(
     mode="Saran: tebakan terlihat. Bayangan: tebakan disembunyikan. Belajar: catat tandamu saja",
     mesin="AI yang menilai gambar (kosong: Claude Haiku)",
     termasuk_lama="Nilai juga item yang sudah punya tanda di kyou.id",
+    otomatis="Item yang benar-benar sesuai aturan ditandai Checked tanpa menunggu persetujuan",
 )
 @app_commands.choices(
     aksi=[
@@ -5507,7 +5550,13 @@ async def slash_progress(
         app_commands.Choice(name="Gemini", value="gemini"),
         app_commands.Choice(name="Claude Haiku", value="haiku"),
     ],
-    kategori=[app_commands.Choice(name=name, value=name) for name in skim_agent.CATEGORY_NAMES],
+    kategori=[
+        app_commands.Choice(name=name, value=name) for name in (*skim_agent.CATEGORY_NAMES, *auto_mark.GROUPS)
+    ],
+    otomatis=[
+        app_commands.Choice(name="Uji kering (tidak menandai)", value="uji"),
+        app_commands.Choice(name="Checked", value="checked"),
+    ],
     stok=[
         app_commands.Choice(name="Ready Stock", value="ready"),
         app_commands.Choice(name="Pre Order", value="po"),
@@ -5523,6 +5572,7 @@ async def slash_skim(
     mode: Optional[app_commands.Choice[str]] = None,
     mesin: Optional[app_commands.Choice[str]] = None,
     termasuk_lama: bool = False,
+    otomatis: Optional[app_commands.Choice[str]] = None,
 ):
     owner_id = get_configured_owner_id()
     if owner_id is None or interaction.user.id != owner_id:
@@ -5544,6 +5594,12 @@ async def slash_skim(
                 f"{skim_agent.ENGINE_LABELS[engine]} belum diatur di `.env`.", ephemeral=True
             )
             return
+        if category in auto_mark.GROUPS:
+            auto = otomatis.value if otomatis else ""
+            await interaction.response.send_message(
+                start_group(agent, category, batas, termasuk_lama, chosen, engine, auto)[:1990], ephemeral=True
+            )
+            return
         stock = (stok.value if stok else "") or (skim_agent.default_stock(category) if category else "")
         if category and stock != "ready" and skim_agent.category_kind(category) == "merch":
             await interaction.response.send_message(
@@ -5552,9 +5608,13 @@ async def slash_skim(
                 ephemeral=True,
             )
             return
+        auto = otomatis.value if otomatis else ""
+        if auto and (problem := auto_problem(agent, auto, chosen, category, engine)):
+            await interaction.response.send_message(problem, ephemeral=True)
+            return
         agent.stop_session()
         judge.engine = engine
-        agent.start_session(batas, termasuk_lama, chosen, category, stock)
+        agent.start_session(batas, termasuk_lama, chosen, category, stock, auto)
         stock_label = {"ready": "Ready Stock", "po": "Pre Order", "semua": "semua stok"}.get(stock, "")
         text = (
             f"Mode {chosen} dengan {skim_agent.ENGINE_LABELS[engine]}, maksimal {batas} item. "
@@ -5578,9 +5638,20 @@ async def slash_skim(
                 else "Aku hanya menebak diam-diam, tidak menandai apa pun."
             )
         )
+        if auto == "uji":
+            text += (
+                "\n**Uji kering Checked otomatis:** tidak ada yang ditandai. Item yang lolos diberi label "
+                "\"akan otomatis\" di riwayat. Pakai `termasuk_lama:True` supaya bisa langsung dibandingkan dengan tanda yang sudah ada."
+            )
+        elif auto:
+            text += (
+                f"\n**Checked otomatis nyala** untuk {category}, maksimal {auto_mark.DAILY_LIMIT} per hari. "
+                "Revision dan ragu tetap menunggu kamu. Cek hasilnya di tab Otomatis, hentikan dengan `/skim aksi:Stop`."
+            )
     elif aksi.value == "stop":
         agent.stop_session()
         agent.clear_gallery()
+        agent.stop_auto("dihentikan lewat /skim")
         text = agent.status_text()
     elif aksi.value == "riwayat":
         text, table = skim_agent.history_messages(agent.store)

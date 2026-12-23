@@ -13,7 +13,8 @@ Bot ini dipakai untuk pekerjaan DB Image di Kyou, jadi perubahan harus aman untu
 
 ## Aturan perilaku Auto Skim
 
-- Tidak boleh ada jalur yang menandai item tanpa klik persetujuan dari pemilik akun.
+- Tidak boleh ada jalur yang menandai Revision tanpa klik persetujuan dari pemilik akun.
+- Checked tanpa persetujuan hanya lewat `auto_mark.py`: bawaannya mati dan kategorinya harus lulus uji kering.
 - Item yang sudah punya tanda tidak boleh diubah.
 - Kalau ragu, keluarkan status `ragu`, jangan menebak.
 

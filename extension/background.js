@@ -1,5 +1,5 @@
 // Satu-satunya bagian yang bicara dengan bot di PC ini.
-const ROUTES = { status: "GET", items: "POST", label: "POST", suggestions: "POST", history: "GET", stop: "POST", dismiss: "POST", dashboard: "POST", gallery: "POST" };
+const ROUTES = { status: "GET", items: "POST", label: "POST", suggestions: "POST", history: "GET", stop: "POST", dismiss: "POST", dashboard: "POST", gallery: "POST", auto: "POST", review: "POST" };
 const BOT_TAB_KEY = "botTab"; // { sessionId, tabId }
 let config;
 let opening = null;
@@ -23,6 +23,7 @@ async function callBot(route, body) {
     ensureBotTab(state).catch(() => {});
     ensureGallery(state.gallery).catch(() => {});
   }
+  if (route === "status" || route === "auto") ensureAuto(state.autoMark).catch(() => {});
   return state;
 }
 
@@ -35,6 +36,11 @@ async function ensureBotTab(state) {
   opening = (async () => {
     const known = await readBotTab();
     if (known?.sessionId === state.sessionId) return;
+    if (known?.tabId && known.sessionId === state.follows) {
+      // Kategori berikutnya dari perintah yang sama: pakai jendela yang sudah ada.
+      const moved = await chrome.tabs.update(known.tabId, { url: state.targetUrl }).then(() => true, () => false);
+      if (moved) return void (await chrome.storage.session.set({ [BOT_TAB_KEY]: { sessionId: state.sessionId, tabId: known.tabId } }));
+    }
     const win = await chrome.windows.create({ url: state.targetUrl, focused: true, state: "normal" });
     const tabId = win.tabs?.[0]?.id;
     if (tabId !== undefined) await chrome.storage.session.set({ [BOT_TAB_KEY]: { sessionId: state.sessionId, tabId } });
@@ -99,7 +105,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   if (worker?.tabId === tabId) {
     await chrome.storage.session.remove(WORKER_KEY);
     const jobs = await readJobs();
-    if (jobs[worker.itemId]?.status === "proses") finishJob(worker.itemId, false, "tab pekerja ditutup");
+    if (jobs[worker.itemId]?.status === "proses") finishJob(worker.itemId, false, WORKER_CLOSED);
   }
   const known = await readBotTab();
   if (known?.tabId !== tabId) return;
@@ -118,6 +124,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 // jobs: { [itemId]: { itemId, name, reasons, status: menunggu|proses|ok|gagal, message } }
 const JOBS_KEY = "jobs";
 const WORKER_KEY = "worker"; // { tabId, windowId, itemId }
+const WORKER_CLOSED = "tab pekerja ditutup";
 let lock = Promise.resolve();
 const locked = (work) => (lock = lock.then(work, work));
 const readJobs = async () => (await chrome.storage.session.get(JOBS_KEY))[JOBS_KEY] || {};
@@ -184,9 +191,33 @@ const addJobs = (items) =>
       if (mark === "revision" && !reasons.length) continue;
       if (["menunggu", "proses", "ok"].includes(jobs[itemId]?.status)) continue;
       jobs[itemId] = { itemId, name: item.name.slice(0, 300), mark, reasons, status: "menunggu", message: "", at: Date.now() };
+      if (item.auto === true && mark === "checked")
+        Object.assign(jobs[itemId], { auto: true, imageUrl: item.imageUrl, imageCount: item.imageCount });
     }
     await chrome.storage.session.set({ [JOBS_KEY]: jobs });
   }).then(nextJob);
+
+// ---- Checked otomatis: bot memberi satu item, hasilnya dilaporkan, baru item berikutnya ----
+// Kalau /skim aksi:Stop, bot berhenti memberi item, jadi paling banyak satu yang sedang berjalan.
+async function ensureAuto(wanted) {
+  if (!wanted) return;
+  const jobs = await readJobs();
+  const known = jobs[wanted.itemId];
+  // Sudah dikerjakan, tapi laporannya belum sampai ke bot.
+  if (known?.status === "ok" || (known?.auto && known.status === "gagal")) return reportAuto(known);
+  // Yang kamu setujui sendiri didahulukan.
+  if (Object.values(jobs).some((j) => ["menunggu", "proses"].includes(j.status))) return;
+  await addJobs([{ ...wanted, mark: "checked", auto: true }]);
+}
+
+const reportAuto = (job) =>
+  callBot("auto", {
+    itemId: job.itemId,
+    ok: job.status === "ok",
+    message: job.message,
+    mark: job.siteMark || "",
+    closed: job.message === WORKER_CLOSED,
+  });
 
 // Buka item berikutnya di tab pekerja. Jendelanya dibuka di belakang, statusnya terlihat di riwayat.
 const nextJob = () =>
@@ -235,15 +266,19 @@ const retrySearch = (itemId) =>
     return true;
   });
 
-const finishJob = (itemId, ok, message) =>
+const finishJob = (itemId, ok, message, siteMark = "") =>
   locked(async () => {
     const jobs = await readJobs();
     const job = jobs[itemId];
     if (!job || job.status !== "proses") return;
     job.status = ok ? "ok" : "gagal";
     job.message = String(message || "").slice(0, 200);
+    job.siteMark = siteMark;
     await chrome.storage.session.set({ [JOBS_KEY]: jobs });
-  }).then(() => setTimeout(nextJob, 800));
+    return job.auto ? job : null;
+  })
+    .then((auto) => auto && reportAuto(auto).catch(() => {}))
+    .then(() => setTimeout(nextJob, 800));
 
 const openHistory = () => chrome.tabs.create({ url: chrome.runtime.getURL("riwayat.html") });
 chrome.action.onClicked.addListener(openHistory);
@@ -260,7 +295,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         ok: true,
         state: {
           botSession: known && known.tabId === tabId ? known.sessionId : "",
-          workerJob: job?.status === "proses" ? { itemId: job.itemId, status: job.mark || "revision", reasons: job.reasons } : null,
+          workerJob: job?.status === "proses" ? {
+                  itemId: job.itemId,
+                  status: job.mark || "revision",
+                  reasons: job.reasons,
+                  auto: job.auto === true,
+                  imageUrl: job.imageUrl,
+                  imageCount: job.imageCount,
+                }
+              : null,
         },
       });
     });
@@ -277,7 +320,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.route === "approve") {
     // Hanya dari halaman riwayat extension, bukan dari halaman web.
     if (sender.tab && !sender.url?.startsWith(chrome.runtime.getURL(""))) return;
-    addJobs(Array.isArray(message.items) ? message.items.slice(0, 200) : []).then(
+    const chosen = (Array.isArray(message.items) ? message.items : []).slice(0, 200).map((item) => ({ ...item, auto: false }));
+    addJobs(chosen).then(
       () => sendResponse({ ok: true, state: {} }),
       (error) => sendResponse({ ok: false, error: String(error.message || error) }),
     );
@@ -291,13 +335,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     readWorker().then((worker) => {
       if (worker?.tabId === sender.tab?.id && worker.itemId === message.itemId) {
         const retry = message.notFound ? retrySearch(message.itemId) : Promise.resolve(false);
-        retry.then((retried) => retried || finishJob(message.itemId, message.ok === true, message.message));
+        retry.then((retried) => retried || finishJob(message.itemId, message.ok === true, message.message, message.siteMark));
       }
       sendResponse({ ok: true, state: {} });
     });
     return true;
   }
-  if (!Object.hasOwn(ROUTES, message?.route) || message.route === "gallery") return;
+  if (!Object.hasOwn(ROUTES, message?.route) || ["gallery", "auto"].includes(message.route)) return;
   (message.route === "label" ? sendMark(message.body) : callBot(message.route, message.body)).then(
     (state) => sendResponse({ ok: true, state }),
     (error) => sendResponse({ ok: false, error: String(error.message || error) }),

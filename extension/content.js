@@ -1,5 +1,6 @@
 // Membaca kartu produk, menampilkan saran Yukinoshita, dan menandai Revision / Checked
-// HANYA setelah pemilik akun menekan tombol setuju. Checked hanya ditandai tab pekerja, setelah disetujui di riwayat.
+// setelah pemilik akun menekan tombol setuju. Checked ditandai tab pekerja: setelah disetujui di riwayat, atau
+// lewat Checked otomatis kalau pemilik akun menyalakannya. Revision selalu butuh persetujuan.
 (() => {
   // Harus sama dengan CATEGORY_KINDS di skim_agent.py.
   const SUPPORTED = new Set([
@@ -435,6 +436,8 @@
     try {
       state = await call("status");
       if (!state.sessionId) return show("");
+      // Halaman ini milik kategori sebelumnya dan sebentar lagi dipindahkan background.js.
+      if (sessionId && botTab && state.follows === sessionId) return show(`Yukinoshita: lanjut ke ${state.targetCategory}…`);
       botTab = Boolean(state.targetUrl) && (await call("whoami")).botSession === state.sessionId;
       if (state.sessionId !== sessionId) {
         sessionId = state.sessionId;
@@ -500,6 +503,8 @@
         (learning()
           ? `Yukinoshita belajar: ${state.accepted} contoh baru, batas ${state.limit} (${state.message})`
           : `Yukinoshita: ${state.judged}/${state.accepted} dinilai, batas ${state.limit} (${state.message})`) +
+          (state.auto ? ` · Checked otomatis ${state.auto === "uji" ? "uji kering" : "nyala"}` : "") +
+          (state.upcoming?.length ? ` · berikutnya ${state.upcoming.join(", ")}` : "") +
           (notice ? ` · ${notice}` : ""),
       );
     } catch (error) {
@@ -514,7 +519,7 @@
     if (event.source !== window || event.data?.source !== "yukinoshita-skim") return;
     const mark = event.data.mark;
     const resolve = awaiting.get(mark?.itemId);
-    call("label", { ...mark, approved: Boolean(resolve) }).catch((error) => {
+    call("label", { ...mark, approved: Boolean(resolve), auto: Boolean(resolve && workerJob?.auto) }).catch((error) => {
       notice = `Tanda tidak tercatat di bot: ${error.message}`;
     });
     resolve?.(mark);
@@ -522,17 +527,20 @@
 
   // ---- Tab pekerja: menandai satu item yang kamu setujui dari riwayat ----
   async function runWorker(job) {
-    const done = (ok, message, notFound = false) => {
+    const done = (ok, message, { notFound = false, siteMark = "" } = {}) => {
       notice = message;
       show(`Tab pekerja #${job.itemId}: ${message}`);
       return chrome.runtime
-        .sendMessage({ route: "workerDone", itemId: job.itemId, ok, message, notFound })
+        .sendMessage({ route: "workerDone", itemId: job.itemId, ok, message, notFound, siteMark })
         .catch(() => {});
     };
     show(`Tab pekerja: mencari #${job.itemId}…`);
     const card = await until(() => readCards().get(job.itemId), 20000);
-    if (!card) return done(false, "tidak ketemu di hasil pencarian, semua kata kunci sudah dicoba", true);
-    if (card.data.marked) return done(true, `sudah punya tanda (${card.data.markStatus || "?"}), dilewati`);
+    if (!card) return done(false, "tidak ketemu di hasil pencarian, semua kata kunci sudah dicoba", { notFound: true });
+    if (card.data.marked)
+      return done(true, `sudah punya tanda (${card.data.markStatus || "?"}), dilewati`, { siteMark: card.data.markStatus });
+    if (job.auto && (card.data.imageUrl !== job.imageUrl || card.data.imageCount !== job.imageCount))
+      return done(false, "gambarnya sudah berubah sejak dinilai, cek sendiri");
     card.root.scrollIntoView({ block: "center" });
     const checked = job.status === "checked";
     show(`Tab pekerja: menandai #${job.itemId} ${checked ? "Checked" : `Revision (${job.reasons.join(", ")})`}…`);

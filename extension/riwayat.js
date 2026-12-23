@@ -38,8 +38,12 @@ const send = async (route, extra) => {
 };
 
 // Saran Revision dan Checked sama-sama menunggu persetujuanmu. Ragu ditandai sendiri.
-const needsApproval = (i) => ["revision", "checked"].includes(i.status) && !i.mark && !i.dismissed;
-const needsDecision = (i) => i.status === "ragu" && !i.mark;
+// Yang sudah punya tanda di kyou.id (termasuk_lama) atau sedang antre otomatis tidak perlu disetujui.
+const needsApproval = (i) =>
+  ["revision", "checked"].includes(i.status) && !i.mark && !i.siteMark && !i.dismissed && i.auto !== "antre";
+const needsDecision = (i) => i.status === "ragu" && !i.mark && !i.siteMark;
+const needsReview = (i) => i.auto === "ditandai" && !i.autoReviewed;
+const automatic = (i) => ["antre", "ditandai", "gagal", "batal"].includes(i.auto) || (i.auto === "uji" && i.status === "checked");
 const busy = (i) => ["menunggu", "proses"].includes(jobs[i.itemId]?.status);
 const reasonsFor = (i) => i.reasons.filter((r) => !dropped.get(i.itemId)?.has(r));
 const LABEL = { revision: "Revision", checked: "Checked", ragu: "Ragu" };
@@ -79,9 +83,16 @@ const TABS = [
       "Yang sudah ditandai pindah dari sini.",
   },
   {
+    key: "otomatis",
+    label: "Otomatis",
+    match: automatic,
+    title: "Checked otomatis",
+    text: "",
+  },
+  {
     key: "beda",
     label: "Beda pendapat",
-    match: (i) => i.mark && i.status !== "ragu" && i.mark !== i.status,
+    match: (i) => (i.mark || i.siteMark) && i.status !== "ragu" && (i.mark || i.siteMark) !== i.status,
     title: "Tandamu berbeda dari saran Yukinoshita",
     text: "Bahan untuk memperbaiki aturan skim. Kirim contoh dari sini kalau ada pola yang sering salah.",
   },
@@ -159,6 +170,35 @@ async function dismiss(item, value) {
   }
 }
 
+// Item yang ditandai otomatis: "ok" = memang benar, bukan ok = salah, dan Checked otomatis dimatikan.
+async function review(chosen, ok) {
+  if (!chosen.length) return;
+  try {
+    for (let n = 0; n < chosen.length; n += SEND_LIMIT)
+      await send("review", { body: { itemIds: chosen.slice(n, n + SEND_LIMIT).map((i) => i.itemId), ok } });
+    for (const i of chosen) i.autoReviewed = ok ? 1 : -1;
+    snapshot = "";
+    render();
+  } catch (error) {
+    count.textContent = `Gagal: ${error.message}`;
+  }
+}
+
+const AUTO_TEXT = {
+  uji: "Akan otomatis (uji kering, belum ditandai)",
+  antre: "Otomatis: menunggu giliran ditandai",
+  gagal: "Otomatis gagal",
+  batal: "Otomatis dibatalkan",
+};
+function autoLine(i) {
+  if (!automatic(i)) return null;
+  if (i.auto === "ditandai") {
+    const text = { 1: "Otomatis, sudah kamu cek", "-1": "Otomatis, kamu bilang salah" }[i.autoReviewed] || "Otomatis, belum kamu cek";
+    return node("div", `auto ${i.autoReviewed ? "" : "new"}`.trim(), i.autoSample && !i.autoReviewed ? `${text} · contoh acak, cek ini dulu` : text);
+  }
+  return node("div", "auto", `${AUTO_TEXT[i.auto]}${i.autoNote ? `: ${i.autoNote}` : ""}`);
+}
+
 function reasonChips(i) {
   const box = node("div", "reasons");
   if (needsDecision(i) && !busy(i)) {
@@ -224,6 +264,18 @@ function actions(i) {
     bar.append(undo);
     return bar;
   }
+  if (needsReview(i)) {
+    const good = node("button", "icon approve checked", "✓ Sudah dicek");
+    good.type = "button";
+    good.title = "Tanda Checked-nya memang benar";
+    good.addEventListener("click", () => review([i], true));
+    const bad = node("button", "icon reject", "✕ Salah");
+    bad.type = "button";
+    bad.title = "Checked otomatis dimatikan. Tandanya kamu ubah sendiri di kyou.id";
+    bad.addEventListener("click", () => review([i], false));
+    bar.append(good, bad);
+    return bar;
+  }
   if (!needsApproval(i)) return bar;
   const yes = node("button", `icon approve ${i.status}`, "✓ Setujui");
   yes.type = "button";
@@ -275,12 +327,17 @@ function card(i) {
   const mine = node("div", "mine");
   const when = i.judgedAt.slice(0, 16).replace("T", " ");
   if (i.mark) {
-    mine.append("Tandamu: ", node("b", "", LABEL[i.mark] || i.mark), i.markSource === "saran" ? " (lewat Yukinoshita)" : "");
+    mine.append("Tandamu: ", node("b", "", LABEL[i.mark] || i.mark), { saran: " (lewat Yukinoshita)", otomatis: " (otomatis)" }[i.markSource] || "");
+  } else if (i.siteMark) {
+    mine.append("Tanda di kyou.id: ", node("b", "", LABEL[i.siteMark] || i.siteMark));
   } else {
     mine.append(i.dismissed ? "Saran ditolak" : "Belum ditandai di kyou.id");
   }
   mine.append(` · dinilai ${when}`);
   body.append(mine);
+
+  const auto = autoLine(i);
+  if (auto) body.append(auto);
 
   const job = jobs[i.itemId];
   const JOB_TEXT = { menunggu: "⏳ Menunggu giliran tab pekerja", proses: "🔄 Sedang ditandai…", ok: "✅", gagal: "❌ Gagal:" };
@@ -340,12 +397,22 @@ function render() {
   const query = search.value.trim().toLowerCase();
   const current = currentTab();
   visible = items.filter((i) => current.match(i) && passes(i) && (!query || `${i.itemId} ${i.name}`.toLowerCase().includes(query)));
+  if (tab === "otomatis") {
+    // Contoh acak dulu, lalu yang belum dicek.
+    const rank = (i) => (needsReview(i) ? (i.autoSample ? 0 : 1) : 2);
+    visible.sort((a, b) => rank(a) - rank(b));
+  }
   const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   page = Math.min(page, pages - 1);
   const shown = visible.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   renderTabs();
   $("infoTitle").textContent = current.title;
-  $("infoText").textContent = current.text;
+  const unread = items.filter(needsReview).length;
+  $("infoText").textContent =
+    tab !== "otomatis"
+      ? current.text
+      : `${unread} belum kamu cek. Ditandai Checked tanpa menunggu persetujuan, atau baru uji kering. ` +
+        "Kalau ada yang salah, tekan Salah lalu ubah tandanya di kyou.id. Checked otomatis langsung mati sampai kamu nyalakan lagi.";
   count.textContent = visible.length
     ? `${page * PAGE_SIZE + 1}–${page * PAGE_SIZE + shown.length} dari ${visible.length} · hal ${page + 1}/${pages}`
     : "0 item";
@@ -353,7 +420,10 @@ function render() {
   $("next").disabled = page >= pages - 1;
 
   const selectable = shown.filter((i) => needsApproval(i) && !busy(i));
-  const approving = tab === "perlu";
+  const approving = ["perlu", "otomatis"].includes(tab);
+  const reviewable = tab === "otomatis" ? shown.filter(needsReview) : [];
+  $("reviewPage").style.display = reviewable.length ? "" : "none";
+  $("reviewPage").textContent = `Semua di halaman ini sudah dicek (${reviewable.length})`;
   $("pickAllWrap").style.display = approving ? "" : "none";
   pickAll.checked = selectable.length > 0 && selectable.every((i) => picked.has(i.itemId));
   const chosen = chosenItems();
@@ -446,6 +516,7 @@ pickAll.addEventListener("change", () => {
   render();
 });
 approveSelected.addEventListener("click", () => approve(chosenItems()));
+$("reviewPage").addEventListener("click", () => review(visible.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).filter(needsReview), true));
 rejectSelected.addEventListener("click", async () => {
   rejectSelected.disabled = true;
   for (const item of chosenItems()) await dismiss(item, true);

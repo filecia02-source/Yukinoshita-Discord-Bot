@@ -5,7 +5,7 @@
   const WAIT_MS = 15000;
   const fileOf = (url) => url.split("/").pop();
   // Nama filenya "123-nama-barang.jpg" atau "nama-barang-1a2b3c4d.jpg".
-  const slugOf = (url) => fileOf(url).replace(/\.\w+$/, "").replace(/^\d+-/, "").replace(/-(?:[0-9a-f]{8}|[0-9a-f]{16}|\d{9,10})$/, "");
+  const slugOf = (url) => fileOf(url).replace(/\.\w+$/, "").replace(/^\d+-/, "").replace(/-(?:[0-9a-f]{8}|[0-9a-f]{16}|[0-9a-f]{32,64}|\d{9,10})$/, "");
 
   const decode = (text) => {
     try {

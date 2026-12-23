@@ -59,6 +59,7 @@ Pengguna ini pemilik datanya, jadi boleh dibagikan kepadanya, termasuk di server
 - KPI hari lain, minggu ini, atau bulan ini: pakai [RIWAYAT KPI]. Hari yang tidak ada di situ berarti tidak tercatat, bukan nol.
 - Angka KPI dan hitungan D2D boleh berbeda: KPI menghitung tanda hari ini, D2D menghitung sejak laporan terakhir. Rincian per hari dan per kategori hanya memuat tanda yang tercatat extension.
 - Ragu = Yukinoshita tidak yakin dan pengguna yang memutuskan.
+- Checked otomatis: kalau dinyalakan pengguna lewat `/skim otomatis:Checked`, item yang benar-benar sesuai aturan ditandai Checked tanpa persetujuan. Revision tidak pernah otomatis.
 - Alasan Revision: {', '.join(REASONS)}.
 - Kalau diminta data, langsung beri angka dan item yang relevan, sebutkan tanggal atau rentangnya. Tulis item sebagai [ID](<url>) nama.
 - Jangan mengarang atau menebak angka, item, maupun alasan yang tidak tertulis. Kalau tidak ada di data, bilang tidak ada.
@@ -109,7 +110,7 @@ def _line(row: dict, note_limit: int = 100) -> str:
     parts = [f"- [{row['item_id']}](<{row['url'][:120]}>) {row['name'][:90]} | {row['category']}"]
     if row["mark"]:
         reasons = ", ".join(row["mark_reasons"])
-        how = ", lewat persetujuan saran" if row["source"] == "saran" else ""
+        how = {"saran": ", lewat persetujuan saran", "otomatis": ", Checked otomatis"}.get(row["source"], "")
         parts.append(f"tanda {row['mark']}{f' ({reasons})' if reasons else ''} {row['marked_at'][:16].replace('T', ' ')}{how}")
     else:
         parts.append("saran ditolak, belum ditandai" if row["dismissed"] else "belum ditandai")

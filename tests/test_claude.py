@@ -71,7 +71,7 @@ class HaikuQueueTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         agent = skim_agent.SkimAgent.__new__(skim_agent.SkimAgent)
         agent.store = skim_agent.SkimStore(Path(folder.name) / "s.sqlite3")
-        agent._judge, agent._facts, agent._name_tasks = judge, {}, {}
+        agent._judge, agent._facts, agent._name_tasks, agent.auto = judge, {}, {}, ""
         agent._queue = collections.deque(
             skim_agent.SkimItem(i, f"n{i}", "u", "g", 3, "Prize Figure") for i in range(1, 26)
         )
