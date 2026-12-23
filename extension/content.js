@@ -10,6 +10,8 @@
   const CONFIRM_TIMEOUT = 10000;
   const PAGE_PAUSE = 4000; // jeda sebelum pindah halaman, supaya tidak membebani kyou.id
   const EMPTY_LIMIT = 20000;
+  const LOAD_LIMIT = 30000; // tab Yukinoshita: batas menunggu kartu sebelum halaman dimuat ulang
+  const MAX_RELOADS = 2;
   const MAX_SKIPPED = 30; // halaman beres berturut-turut sebelum berhenti
   const AUTO_KEY = "yukinoshita-auto-halaman";
   let state = null;
@@ -86,6 +88,11 @@
 
   const category = () => new URLSearchParams(location.search).get("category") || "";
   const learning = () => state?.mode === "belajar";
+  const stockFilter = () => new URLSearchParams(location.search).get("ordertype") || "semua";
+  const ANY_STOCK = new Set(["prize figure", "scale figure", "mini figure", "nendoroid"]);
+  const needsReady = () =>
+    stockFilter() !== "ready" &&
+    category().split(",").some((n) => !ANY_STOCK.has(n.split(" - ").pop().trim().toLowerCase()));
   // Nilai di URL bisa berawalan grup, misalnya "Merchandise - Keychain".
   const supported = () => {
     if (learning()) return category() !== "";
@@ -120,7 +127,8 @@
           imageUrl: image.src,
           imageCount: Number(count[1]),
           category: category(),
-          // Merch PO dilewati bot. Filter Ready Stock di halaman tetap jadi penyaring utama.
+          // Merch hanya dinilai bot kalau halamannya memakai filter Ready Stock.
+          stock: stockFilter(),
           preorder: !/ready\s*stock/i.test(root.textContent) && (/pre[\s-]?order/i.test(root.textContent) || /\bPO\b/.test(root.textContent)),
           marked: Boolean(mark),
           markStatus: mark?.textContent.match(/checked|revision/i)?.[0].toLowerCase() || "",
@@ -376,12 +384,28 @@
   const observing = () => state?.mode === "bayangan" && Boolean(state.targetUrl);
   const categoryOf = (href) => filterOf(href).split("|")[0];
   const stopBot = (reason, drain = false) => call("stop", { sessionId, reason, drain }).catch(() => {});
+  // kyou.id kadang lama memuat: halaman kosong dimuat ulang dulu, jangan langsung dianggap habis.
+  const RELOAD_KEY = "yukinoshita-muat-ulang";
+  const pageNumber = () => Number((new URLSearchParams(location.search).get("page") || "1").split(",")[0]) || 1;
+  // Dari tulisan "Showing 1521—1560 of 5049" di atas daftar.
+  function pageCount() {
+    const size = Number((new URLSearchParams(location.search).get("page") || "").split(",")[1]) || 40;
+    const found = document.body.textContent.match(/Showing\s+[\d.,]+\D{1,5}[\d.,]+\s+of\s+(\d[\d.,]*)/i);
+    const total = found ? Number(found[1].replace(/\D/g, "")) : 0;
+    return total ? Math.ceil(total / size) : 0;
+  }
   function updateBotAuto(cards) {
     auto.style.display = skip.style.display = "none";
     if (observing() || !state.active || submitting || leaving) return;
     if (!cards.size) {
-      if (Date.now() - pageStarted > EMPTY_LIMIT) stopBot("selesai, tidak ada item lagi", true);
-      return;
+      if (Date.now() - pageStarted <= LOAD_LIMIT) return;
+      const key = `${sessionId}:${pageNumber()}:`;
+      const saved = sessionStorage.getItem(RELOAD_KEY) || "";
+      const tries = saved.startsWith(key) ? Number(saved.slice(key.length)) : 0;
+      if (tries >= MAX_RELOADS) return stopBot(`berhenti di halaman ${pageNumber()}, kartunya tidak muncul`, true);
+      sessionStorage.setItem(RELOAD_KEY, key + (tries + 1));
+      leaving = true;
+      return location.reload();
     }
     const stable = cards.size === lastCount;
     lastCount = cards.size;
@@ -390,6 +414,8 @@
       notice = `menunggu ${pending.length} item di halaman ini dinilai`;
       return;
     }
+    const last = pageCount();
+    if (last && pageNumber() >= last) return stopBot("selesai, tidak ada item lagi", true);
     const target = nextPageUrl();
     if (!target) return;
     leaving = true;
@@ -435,6 +461,10 @@
         render(new Map());
         return show(finished || `Yukinoshita: buka filter ${learning() ? "kategori" : "kategori yang didukung"} dulu`);
       }
+      if (state.active && !learning() && needsReady()) {
+        render(new Map());
+        return show("Yukinoshita: merch hanya dinilai di filter Ready Stock, barang PO belum bisa difoto.");
+      }
       const cards = readCards();
       const watched = observing() && categoryOf(location.href) === categoryOf(state.targetUrl);
       if (state.active && (observing() ? watched : botTab || !state.targetUrl)) {
@@ -461,7 +491,7 @@
         ? observing()
           ? `[Bayangan ${state.targetCategory}: ${watched ? "ikut mengamati" : "tab ini beda kategori, tidak diamati"}] `
           : botTab
-          ? `[tab Yukinoshita: ${state.targetCategory}] `
+          ? `[tab Yukinoshita: ${state.targetCategory}, halaman ${pageNumber()}${pageCount() ? ` dari ${pageCount()}` : ""}] `
           : `[Yukinoshita sedang skim ${state.targetCategory} di jendela lain] `
         : "";
       if (finished) return show(finished);

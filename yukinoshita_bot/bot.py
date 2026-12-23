@@ -5470,7 +5470,10 @@ async def slash_progress(
         return
     store = skim_agent.SkimStore(SKIM_DB_FILE)
     show = dashboard.history if tampil and tampil.value == "riwayat" else dashboard.summary
-    text = show(store, now_wib())[:1850]
+    text = show(store, now_wib())
+    if show is dashboard.summary and (waiting := dashboard.arrival(store, now_wib())):
+        text += f"\n\n{waiting}"
+    text = text[:1850]
     if pengingat:
         store.set_meta(dashboard.REMINDERS_KEY, pengingat.value)
         text = f"🔔 Pengingat KPI: **{pengingat.name}**\n\n{text}"
@@ -5481,7 +5484,7 @@ async def slash_progress(
 @app_commands.describe(
     aksi="Mulai, stop, status, laporan akurasi, atau riwayat item",
     kategori="Yukinoshita membuka filter ini sendiri di jendela Chrome baru",
-    stok="Kosong: merch Ready Stock, figure semua stok",
+    stok="Untuk figure dan Nendoroid. Merch selalu Ready Stock",
     batas="Jumlah item maksimal per sesi (default 100)",
     mode="Saran: tebakan terlihat. Bayangan: tebakan disembunyikan. Belajar: catat tandamu saja",
     mesin="AI yang menilai gambar (kosong: Claude Haiku)",
@@ -5542,9 +5545,10 @@ async def slash_skim(
             )
             return
         stock = (stok.value if stok else "") or (skim_agent.default_stock(category) if category else "")
-        if category and stock == "po" and skim_agent.category_kind(category) == "merch":
+        if category and stock != "ready" and skim_agent.category_kind(category) == "merch":
             await interaction.response.send_message(
-                f"{category} hanya di-skim saat Ready Stock, karena barang PO belum bisa difoto fisik.",
+                f"{category} hanya di-skim saat Ready Stock, karena barang PO belum bisa difoto fisik. "
+                "Kosongkan opsi `stok`, nanti otomatis Ready Stock.",
                 ephemeral=True,
             )
             return
@@ -5576,6 +5580,7 @@ async def slash_skim(
         )
     elif aksi.value == "stop":
         agent.stop_session()
+        agent.clear_gallery()
         text = agent.status_text()
     elif aksi.value == "riwayat":
         text, table = skim_agent.history_messages(agent.store)

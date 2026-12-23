@@ -1,17 +1,20 @@
 """Angka KPI dari halaman Image Review di team.kyou.id.
 
 Extension mengirim teks halaman yang sedang dibuka pemilik bot. Di sini teks itu diurai menjadi angka;
-nama item di halaman tidak disimpan. Tidak ada permintaan ke team.kyou.id dari bot.
+yang disimpan hanya angka KPI dan daftar barang Arrival yang belum dipilah. Tidak ada permintaan ke
+team.kyou.id dari bot.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from datetime import datetime, timedelta
 from typing import Optional
 
 META_KEY = "dashboard_kpi"
+ARRIVAL_KEY = "dashboard_arrival"
 PAGE_URL = "https://team.kyou.id/mulmed/image-review"
 STALE_AFTER = timedelta(minutes=5)
 HISTORY_DAYS = 31
@@ -80,11 +83,41 @@ def parse(text: str) -> Optional[dict]:
     return data
 
 
+_BATCH = re.compile(
+    r"^(?P<name>.+?) · (?P<origin>\w{1,12}) · diabsen (?P<day>[^·]+?) · \d+ barang$", re.IGNORECASE
+)
+_ITEM_ID = re.compile(r"^#(\d+) · \d+ gambar", re.IGNORECASE)
+
+
+def parse_arrival(text: str) -> Optional[dict]:
+    """Halaman Arrival Mode: barang yang belum dipilah saja. Yang tinggal menunggu difoto dilewati."""
+    joined = re.sub(r"\s*[·•]\s*", " · ", text)
+    total = re.search(rf"Belum dipilah: ?{_NUM} · Perlu fofis belum difoto", " ".join(joined.split()), re.IGNORECASE)
+    if not total:
+        return None
+    items: list[dict] = []
+    batch = previous = ""
+    for line in filter(None, (" ".join(raw.split()) for raw in joined.splitlines())):
+        if found := _BATCH.match(line):
+            batch = f"{found['name']} ({found['origin']}), diabsen {found['day']}"
+        elif batch and (found := _ITEM_ID.match(line)):
+            items.append({"id": int(found[1]), "name": previous[:300], "batch": batch, "sorted": False})
+        if items and "belum difoto" in line.lower():
+            items[-1]["sorted"] = True
+        previous = line
+    waiting = [{k: i[k] for k in ("id", "name", "batch")} for i in items if not i["sorted"]]
+    return {"unsorted": _int(total[1]), "items": waiting}
+
+
 def save(store, text: str, age_seconds: float, now: datetime) -> bool:
+    at = (now - timedelta(seconds=max(0.0, age_seconds))).isoformat(timespec="seconds")
+    arrival = parse_arrival(text)
+    if arrival is not None:
+        store.set_meta(ARRIVAL_KEY, json.dumps({**arrival, "at": at}, ensure_ascii=False))
     data = parse(text)
     if data is None:
-        return False
-    data["at"] = (now - timedelta(seconds=max(0.0, age_seconds))).isoformat(timespec="seconds")
+        return arrival is not None
+    data["at"] = at
     saved = json.dumps(data, ensure_ascii=False)
     store.set_meta(META_KEY, saved)
     store.save_kpi_day(data["at"][:10], data["work"], saved)
@@ -93,6 +126,23 @@ def save(store, text: str, age_seconds: float, now: datetime) -> bool:
 
 def reminders_on(store) -> bool:
     return store.get_meta(REMINDERS_KEY) != "mati"
+
+
+def arrival(store, now: datetime, items: int = 0) -> str:
+    """Barang Arrival yang belum dipilah. `items` = jumlah barang yang ikut didaftar."""
+    raw = store.get_meta(ARRIVAL_KEY)
+    if not raw:
+        return ""
+    d = json.loads(raw)
+    at = datetime.fromisoformat(d["at"])
+    lines = [f"**📦 Arrival: {d['unsorted']} barang belum dipilah**"]
+    lines += [f"- {name}: {count} barang" for name, count in Counter(i["batch"] for i in d["items"]).most_common(10)]
+    if items and d["items"]:
+        lines.append(f"{min(items, len(d['items']))} dari {len(d['items'])} barang yang terbaca:")
+        lines += [f"- {i['id']} {i['name']}, batch {i['batch']}" for i in d["items"][:items]]
+    when = f"{at:%H:%M}" if at.date() == now.date() else f"{at:%d/%m %H:%M}"
+    lines.append(f"Dibaca dari Arrival Mode jam {when}. Buka Arrival Mode lagi untuk memperbarui.")
+    return "\n".join(lines)
 
 
 def due_reminder(store, now: datetime) -> tuple[str, dict[str, str]]:

@@ -13,7 +13,10 @@ Semuanya sudah ada di `.gitignore`. Jangan upload lewat web GitHub, karena cara 
 - Server skim hanya mendengar di `127.0.0.1` dan menolak permintaan tanpa token lokal extension.
 - Extension tidak menandai item apa pun tanpa persetujuan, melewati item yang sudah punya tanda, dan berhenti
   di kegagalan pertama. Password kyou.id tidak pernah disimpan; yang dipakai sesi login di Chrome.
-- Di `team.kyou.id`, extension hanya membaca teks halaman Image Review. Yang disimpan cuma angka KPI-nya.
+- Di `team.kyou.id`, extension hanya membaca teks halaman Image Review. Yang disimpan cuma angka KPI
+  dan daftar barang Arrival yang belum dipilah, di PC ini.
+- Untuk figure yang butuh dicek, extension membuka halaman itemnya di tab belakang jendela Yukinoshita, satu per satu,
+  dan hanya membaca alamat gambarnya.
 - Claude dijalankan lewat `claude -p` dengan semua tool PC dimatikan, dan hanya
   untuk permintaan pemilik bot.
 - Bot tidak punya perintah untuk membuka file atau menjalankan program di PC. Data kerja hanya dibagikan ke pemilik bot.

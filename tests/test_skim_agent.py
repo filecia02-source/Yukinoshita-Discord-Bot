@@ -49,7 +49,9 @@ class FigureLeniencyTests(unittest.TestCase):
         self.assertEqual(self.status(tempelan=True), "ragu")
         self.assertEqual(self.status(kecil_1="zoom", kecil_2="zoom"), "revision")
         self.assertEqual(self.status(kecil_1="zoom", siluet=True), "revision")
-        self.assertEqual(self.status(kecil_1="zoom", nama="tidak"), "revision")
+        # Dugaan nama dari gambar figure lebih sering salah, jadi diserahkan ke pemilik (uji 23 Des).
+        self.assertEqual(self.status(nama="tidak"), "ragu")
+        self.assertEqual(self.status(kolase="tidak", nama="tidak"), "revision")
 
     def test_plain_paper_covers_every_edge(self) -> None:
         try:
@@ -612,6 +614,15 @@ class MerchIntakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([i.item_id for i in second], [3])
         self.assertEqual([i.item_id for i in third], [5])
         self.assertTrue(skim.parse_item(raws[0]).preorder)
+
+
+class MerchStockTests(unittest.TestCase):
+    def test_merch_only_from_ready_filter(self) -> None:
+        merch = "Merchandise - Acrylic Stand"
+        for stock in ("semua", "PO", "ready,PO"):
+            self.assertTrue(skim.parse_item(card(category=merch, stock=stock)).preorder, stock)
+        self.assertFalse(skim.parse_item(card(category=merch, stock="ready")).preorder)
+        self.assertFalse(skim.parse_item(card(category="Prize Figure", stock="semua")).preorder)
 
 
 class SearchUrlTests(unittest.TestCase):

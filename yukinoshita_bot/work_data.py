@@ -210,6 +210,8 @@ def build(store: SkimStore, prompt: str, now: datetime) -> str:
     rows = _rows(store)
     kpi = f"[KPI IMAGE REVIEW]\n{dashboard.summary(store, now).replace('**', '')}\n\n"
     kpi += f"[RIWAYAT KPI]\n{dashboard.history(store, now).replace('**', '')}\n\n"
+    if waiting_arrival := dashboard.arrival(store, now, items=60):
+        kpi += f"[ARRIVAL]\n{waiting_arrival.replace('**', '')}\n\n"
     if not rows:
         return kpi + "[DATA SKIM]\nBelum ada item yang dinilai atau ditandai."
     marked = [r for r in rows if r["mark"]]

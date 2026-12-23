@@ -31,7 +31,7 @@ from aiohttp import web
 from google.genai import types
 from pydantic import BaseModel
 
-from . import dashboard
+from . import dashboard, item_names
 
 WIB = timezone(timedelta(hours=7))
 HOST = "127.0.0.1"
@@ -83,6 +83,12 @@ CATEGORY_URL_VALUES = {
 STOCK_FILTERS = {"ready": "ready", "po": "PO", "semua": ""}
 MERCH_RULES_FILE = "skim_rules_merch.md"
 MINI_RULES_FILE = "skim_rules_mini.md"
+NAME_RULES_FILE = "skim_rules_nama.md"
+GALLERY_RULES_FILE = "skim_rules_galeri.md"
+MAX_GALLERY = 8  # gambar tambahan yang dilihat per item
+GALLERY_SIZE = 640
+GALLERY_MAX_AGE = 3600.0  # detik menunggu extension membuka halaman item
+GALLERY_VIEWS = {"depan", "samping", "serong_belakang", "belakang", "zoom", "kolase", "lain", "ragu"}
 D2D_LAST_REPORT_KEY = "d2d_terakhir"
 
 BAD_MAIN = "Bad Main Image"
@@ -197,6 +203,14 @@ class ImageFacts:
     paper: bool = False
 
 
+@dataclass(frozen=True)
+class Gallery:
+    """Isi gambar lain di halaman item. `complete` = semua gambarnya berhasil dilihat."""
+
+    views: tuple[str, ...]
+    complete: bool
+
+
 class QuotaExhausted(Exception):
     """Jatah harian skim habis."""
 
@@ -273,19 +287,51 @@ def parse_item(raw: object, any_category: bool = False) -> Optional[SkimItem]:
     return SkimItem(
         item_id, name, f"https://kyou.id{path}", image_url, image_count,
         ", ".join(parse_categories(category))[:200],
-        raw.get("preorder") is True,
+        # Merch hanya dinilai dari halaman berfilter Ready Stock: tulisan PO di kartu tidak selalu terbaca.
+        raw.get("preorder") is True
+        or (category_kind(category) == "merch" and raw.get("stock", "ready") != "ready"),
     )
 
 
 def decide(
-    item: SkimItem, seen: Optional[AnyObservation], facts: ImageFacts = ImageFacts()
+    item: SkimItem, seen: Optional[AnyObservation], facts: ImageFacts = ImageFacts(),
+    gallery: Optional[Gallery] = None, name_issue: Optional[item_names.NameIssue] = None,
 ) -> Verdict:
     """Terapkan standar Kyou pada hasil pengamatan, sesuai jenis kategorinya."""
+    return with_name_issue(_decide_image(item, seen, facts, gallery), name_issue)
+
+
+def with_name_issue(verdict: Verdict, issue: Optional[item_names.NameIssue]) -> Verdict:
+    """Typo judul seri berlaku untuk semua kategori. Yang belum pasti diserahkan ke manusia."""
+    if issue is None:
+        return verdict
+    note = "; ".join(filter(None, (issue.note, verdict.note)))
+    if not issue.sure:
+        return Verdict("ragu" if verdict.status == "checked" else verdict.status, verdict.reasons, note)
+    reasons = verdict.reasons if WRONG_NAME in verdict.reasons else (*verdict.reasons, WRONG_NAME)
+    return Verdict("revision", reasons, note)
+
+
+def needs_gallery(item: SkimItem, seen: Optional[AnyObservation], facts: ImageFacts) -> bool:
+    """Prize / Scale Figure yang putusannya bergantung pada gambar lain di halaman item."""
+    if item.kind != "figure" or item.image_count < 2 or not isinstance(seen, Observation):
+        return False
+    if not seen.figure or facts.paper or seen.keyakinan < MIN_CONFIDENCE:
+        return False
+    if seen.kolase in ("kiri_besar", "atas_besar"):
+        # Kecil pertama belakang: fotonya sudah dipakai, cuma urutan panelnya tertukar.
+        return seen.kecil_2 in ("samping", "depan") and seen.kecil_1 != "belakang"
+    return seen.kolase == "tidak" and bool(SINGLE_PHOTO_NAMES.search(item.name))
+
+
+def _decide_image(
+    item: SkimItem, seen: Optional[AnyObservation], facts: ImageFacts, gallery: Optional[Gallery]
+) -> Verdict:
     if item.kind == "merch":
         return decide_merch(item, seen if isinstance(seen, MerchObservation) else None, facts)
     if item.kind == "mini":
         return decide_mini(item, seen if isinstance(seen, MiniObservation) else None, facts)
-    return decide_figure(item, seen if isinstance(seen, Observation) else None, facts)
+    return decide_figure(item, seen if isinstance(seen, Observation) else None, facts, gallery)
 
 
 def _finish(reasons: list[str], notes: list[str], unsure: bool) -> Verdict:
@@ -456,9 +502,10 @@ MILD_PROBLEMS = {
 
 
 def decide_figure(
-    item: SkimItem, seen: Optional[Observation], facts: ImageFacts = ImageFacts()
+    item: SkimItem, seen: Optional[Observation], facts: ImageFacts = ImageFacts(),
+    gallery: Optional[Gallery] = None,
 ) -> Verdict:
-    """Prize / Scale Figure."""
+    """Prize / Scale Figure. `gallery` diisi setelah gambar lain di halaman item ikut dilihat."""
     reasons: list[str] = []
     notes: list[str] = []
     unsure = False
@@ -496,7 +543,11 @@ def decide_figure(
         elif seen.kolase == "tidak" and SINGLE_PHOTO_NAMES.search(item.name):
             # Barang seperti ini sering tidak punya foto lain untuk kolase.
             unsure = True
-            notes.append("patung atau set, cek apakah ada gambar lain")
+            if gallery is None:
+                notes.append("patung atau set, cek apakah ada gambar lain")
+            else:
+                full = [v for v in gallery.views if v in ("depan", "samping", "belakang")]
+                notes.append("patung atau set, gambar lain: " + (", ".join(full) if full else "tidak ada foto seluruh badan"))
             problems = [p for p in problems if p != "hitam putih"]
         elif seen.kolase == "tidak":
             problems.append("bukan kolase")
@@ -513,12 +564,19 @@ def decide_figure(
                 # diputuskan manusia.
                 ("kecil kedua", seen.kecil_2, {"belakang", "samping"}, {"depan"}),
             ):
-                if actual == "ragu" or actual in doubtful:
+                if label == "kecil kedua" and actual in ("samping", "depan") and gallery and "belakang" in gallery.views:
+                    problems.append("ada foto belakang di gambar lain, belum dipakai di gambar utama")
+                elif label == "kecil kedua" and actual in ("samping", "depan") and gallery and "serong_belakang" in gallery.views:
+                    unsure = True
+                    notes.append(f"{label} {actual}, ada foto dari arah belakang di gambar lain")
+                elif actual == "ragu" or actual in doubtful:
                     unsure = True
                     notes.append(f"{label} {actual}")
+                    if gallery and gallery.complete:
+                        notes.append("tidak ada foto belakang di gambar lain")
                 elif actual not in accepted:
                     problems.append(f"{label} {actual}")
-            if seen.kecil_2 == "samping" and facts.plain_backdrop:
+            if seen.kecil_2 == "samping" and facts.plain_backdrop and gallery is None:
                 # Foto berlatar polos biasanya punya pose belakang.
                 unsure = True
                 notes.append("kecil kedua samping, mungkin ada foto belakang")
@@ -557,9 +615,10 @@ def decide_figure(
             if BAD_MAIN not in reasons:
                 reasons.append(BAD_MAIN)
             notes.extend(problems)
-        if confident and seen.nama == "tidak":
-            reasons.append(WRONG_NAME)
-            notes.append("nama tidak cocok")
+        if confident and seen.nama == "tidak" and not seen.placeholder:
+            # Uji 23 Des: 1 dari 4 dugaan seperti ini yang benar, jadi pemilik yang memutuskan.
+            unsure = True
+            notes.append("nama mungkin tidak cocok, cek karakternya")
         if seen.catatan.strip():
             notes.append(seen.catatan.strip()[:200])
 
@@ -806,11 +865,14 @@ class SkimStore:
         return row is not None
 
     def has_prediction(self, item: SkimItem) -> bool:
-        """Item dinilai ulang hanya jika gambar utama atau jumlah gambarnya berubah."""
+        """Item dinilai ulang jika gambarnya berubah atau aturannya baru.
+
+        Saran yang sudah kamu putuskan tidak ditimpa aturan baru, karena dipakai laporan akurasi.
+        """
         with self._connect() as db:
             row = db.execute(
                 "SELECT observation FROM predictions WHERE item_id=? AND image_url=? AND image_count=?"
-                " AND version=?",
+                " AND (version=? OR item_id IN (SELECT item_id FROM labels WHERE source='saran'))",
                 (item.item_id, item.image_url, item.image_count, RULES_VERSION),
             ).fetchone()
         if row is None:
@@ -831,6 +893,20 @@ class SkimStore:
                     RULES_VERSION,
                 ),
             )
+
+    def update_verdict(self, item: SkimItem, verdict: Verdict) -> None:
+        """Perbarui saran setelah gambar lain dilihat. Saran yang sudah kamu putuskan tidak diubah."""
+        with self._connect() as db:
+            db.execute(
+                "UPDATE predictions SET status=?, reasons=?, note=? WHERE item_id=? AND image_url=?"
+                " AND item_id NOT IN (SELECT item_id FROM labels WHERE source='saran')"
+                " AND item_id NOT IN (SELECT item_id FROM dismissed)",
+                (verdict.status, json.dumps(verdict.reasons), verdict.note, item.item_id, item.image_url),
+            )
+
+    def item_names(self) -> list[str]:
+        with self._connect() as db:
+            return [r["name"] for r in db.execute("SELECT name FROM predictions")]
 
     def save_sample(self, item: SkimItem, status: str, detail: str) -> bool:
         """Catat contoh tanda untuk mempelajari kategori baru. True jika itemnya baru."""
@@ -1237,6 +1313,96 @@ class ImageJudge:
                 continue
         return None
 
+    async def _ask(self, rules_file: str, parts: list[types.Part]) -> Optional[str]:
+        """Pengecekan tambahan. None kalau gagal: saran utama tetap jalan tanpa hasilnya."""
+        haiku = self.engine == "haiku"
+        config = types.GenerateContentConfig(
+            system_instruction=self._rules_path.with_name(rules_file).read_text(encoding="utf-8"),
+            temperature=0.0,
+            response_mime_type="application/json",
+        )
+        limit = self._max_requests * (BATCH_SIZE // self.batch_size)
+        for key_index, client, model in self.engines.get(self.engine, []):
+            if self._cooldown_remaining(key_index, model) > 0:
+                continue
+            if self._store.requests_today(claude=haiku) >= limit:
+                return None
+            try:
+                response = await asyncio.wait_for(
+                    client.aio.models.generate_content(
+                        model=model, contents=[types.Content(role="user", parts=parts)], config=config
+                    ),
+                    timeout=90,
+                )
+            except Exception as error:
+                self._store.record_request(model, False, 0)
+                self._record_failure(key_index, model, error)
+                print(f"[SKIM] cek tambahan {model} gagal: {type(error).__name__}")
+                continue
+            usage = response.usage_metadata
+            self._store.record_request(
+                model, True, 0,
+                (usage.prompt_token_count or 0) if usage else 0,
+                (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0) if usage else 0,
+            )
+            return response.text or ""
+        return None
+
+    async def check_names(self, items: list[SkimItem]) -> dict[int, item_names.NameIssue]:
+        """Typo judul seri, hanya dari teks nama, jadi satu permintaan cukup untuk satu halaman."""
+        names = self._store.item_names() + [i.name for i in items]
+        known = item_names.known_series(names)
+        chunks = [items[k : k + item_names.CHUNK] for k in range(0, len(items), item_names.CHUNK)]
+        answers = await asyncio.gather(*(
+            self._ask(NAME_RULES_FILE, [types.Part.from_text(text="\n".join(f"{i.item_id}: {i.name}" for i in chunk))])
+            for chunk in chunks
+        ))
+        found: dict[int, item_names.NameIssue] = {}
+        for chunk, answer in zip(chunks, answers):
+            found.update(item_names.parse_claims(answer or "", {i.item_id: i.name for i in chunk}, names))
+        for item in items:
+            if issue := item_names.near_known(item.name, known):
+                found[item.item_id] = issue
+        return found
+
+    async def view_gallery(self, urls: list[str], main_url: str, layout: str) -> Optional[tuple[str, list[str]]]:
+        """(isi panel kecil kedua gambar utama, isi tiap gambar lain), atau None kalau gagal dilihat.
+
+        Panel kecil kedua ikut dinilai lagi: di antara 17 panel yang awalnya disebut "samping",
+        6 ternyata foto belakang (uji 23 Des). Kalau dibiarkan, saran Revision-nya salah.
+        """
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+            main, *images = await asyncio.gather(*(self._read_image(session, url) for url in (main_url, *urls)))
+        own = second_panel(main) if main and layout != "tidak" else None
+        images = [small for image in images if image and (small := shrink_image(image))]
+        if not images or own is None and layout != "tidak":
+            return None
+        if own:
+            images.insert(0, own)
+        parts: list[types.Part] = []
+        for number, image in enumerate(images, 1):
+            parts += [types.Part.from_text(text=f"gambar {number}:"), types.Part.from_bytes(data=image, mime_type="image/jpeg")]
+        views = parse_gallery(await self._ask(GALLERY_RULES_FILE, parts) or "", len(images))
+        if views is None:
+            return None
+        return (views[0], views[1:]) if own else ("", views)
+
+    async def _read_image(self, session: aiohttp.ClientSession, url: str) -> Optional[bytes]:
+        # Ukuran penuh dulu: di thumbnail, arah badan di panel kecil sering tidak terbaca.
+        for address in dict.fromkeys((url.replace("/thumbnail/", "/", 1), url)):
+            try:
+                async with session.get(address, allow_redirects=False) as response:
+                    if response.status != 200:
+                        continue
+                    data = await response.content.read(MAX_IMAGE_BYTES + 1)
+                    while len(data) <= MAX_IMAGE_BYTES and not response.content.at_eof():
+                        data += await response.content.read(MAX_IMAGE_BYTES + 1 - len(data))
+            except (aiohttp.ClientError, asyncio.TimeoutError):
+                continue
+            if len(data) <= MAX_IMAGE_BYTES:
+                return data
+        return None
+
     async def __call__(self, items: list[SkimItem]) -> tuple[dict[int, AnyObservation], str]:
         """Satu batch harus satu jenis aturan (figure/mini atau merch)."""
         kind = items[0].kind if items else "figure"
@@ -1305,6 +1471,65 @@ class ImageJudge:
         raise ModelsBusy("model skim sedang limit atau server penuh")
 
 
+def shrink_image(data: bytes) -> Optional[bytes]:
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as source:
+            image = source.convert("RGB")
+        image.thumbnail((GALLERY_SIZE, GALLERY_SIZE))
+        buffer = io.BytesIO()
+        image.save(buffer, "JPEG", quality=85)
+        return buffer.getvalue()
+    except Exception:
+        return None
+
+
+def second_panel(data: bytes) -> Optional[bytes]:
+    """Panel kanan bawah kolase. Letaknya hampir sama di kedua susunan template Kyou."""
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as source:
+            image = source.convert("RGB")
+        width, height = image.size
+        measured = divider_layout(data)
+        box = (0.503, 0.672, 1, 1) if measured == "atas_besar" else (0.672, 0.503, 1, 1)
+        panel = image.crop((round(width * box[0]), round(height * box[1]), width, height))
+        scale = max(1, 480 // max(1, panel.width))
+        panel = panel.resize((panel.width * scale, panel.height * scale))
+        buffer = io.BytesIO()
+        panel.save(buffer, "JPEG", quality=88)
+    except Exception:
+        return None
+    return shrink_image(buffer.getvalue())
+
+
+def parse_gallery(text: str, count: int) -> Optional[list[str]]:
+    """Jawaban harus lengkap satu per gambar, supaya "tidak ada foto belakang" bisa dipercaya."""
+    try:
+        raw = json.loads(text[text.find("[") : text.rfind("]") + 1])
+        views = {int(r["nomor"]): r["isi"] for r in raw}
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+        return None
+    if set(views) != set(range(1, count + 1)) or not GALLERY_VIEWS.issuperset(views.values()):
+        return None
+    return [views[n] for n in range(1, count + 1)]
+
+
+def clean_gallery(raw: object, main_url: str) -> list[str]:
+    """Alamat gambar dari extension: hanya CDN Kyou, tanpa gambar utama dan tanpa kembar."""
+    found: dict[str, str] = {}
+    for url in raw if isinstance(raw, list) else []:
+        parsed = urlparse(url) if isinstance(url, str) and len(url) < 500 else None
+        if not parsed or parsed.scheme != "https" or parsed.netloc != "kyoucdn.id" or "/items/" not in parsed.path:
+            continue
+        name = parsed.path.rsplit("/", 1)[-1]
+        if name != urlparse(main_url).path.rsplit("/", 1)[-1]:
+            found.setdefault(name, f"https://kyoucdn.id{parsed.path}")
+    return list(found.values())
+
+
 def correct_layout(seen: Observation, measured: Optional[str]) -> Observation:
     """Gemini kadang menukar kedua susunan. Garis pembatas lebih bisa dipercaya."""
     if measured and seen.kolase in ("kiri_besar", "atas_besar"):
@@ -1371,6 +1596,11 @@ class SkimAgent:
         self._queue: deque[SkimItem] = deque()
         self._queued_ids: set[int] = set()
         self._wake = asyncio.Event()
+        # Typo judul seri: item_id -> task yang mengecek halaman tempat item itu berada.
+        self._name_tasks: dict[int, asyncio.Task] = {}
+        # Figure yang menunggu extension membaca gambar lain di halaman itemnya.
+        self._gallery: dict[int, tuple[float, SkimItem, Observation, ImageFacts, Optional[item_names.NameIssue]]] = {}
+        self._gallery_tasks: set[asyncio.Task] = set()
         self._worker: Optional[asyncio.Task] = None
         self._runner: Optional[web.AppRunner] = None
 
@@ -1384,6 +1614,7 @@ class SkimAgent:
         self.target_url = search_url(category, stock or default_stock(category)) if category else ""
         self._queue.clear()
         self._queued_ids.clear()
+        self._name_tasks.clear()
         self.limit = limit
         self.include_marked = include_marked
         self.accepted = self.judged = 0
@@ -1397,6 +1628,18 @@ class SkimAgent:
         self._queue.clear()
         self._queued_ids.clear()
         self.message = message
+
+    def clear_gallery(self) -> None:
+        self._gallery.clear()
+
+    def _next_gallery(self) -> Optional[dict]:
+        """Halaman item berikutnya untuk dibuka extension, satu per satu."""
+        for item_id, (since, item, *_) in list(self._gallery.items()):
+            if time.monotonic() - since > GALLERY_MAX_AGE:
+                del self._gallery[item_id]
+                continue
+            return {"itemId": item_id, "url": item.url, "imageUrl": item.image_url, "imageCount": item.image_count}
+        return None
 
     def status_text(self) -> str:
         connected = time.monotonic() - self.last_seen < 15 if self.last_seen else False
@@ -1427,6 +1670,7 @@ class SkimAgent:
         app.router.add_post("/skim/stop", self._handle_stop)
         app.router.add_post("/skim/dismiss", self._handle_dismiss)
         app.router.add_post("/skim/dashboard", self._handle_dashboard)
+        app.router.add_post("/skim/gallery", self._handle_gallery)
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
         await web.TCPSite(self._runner, HOST, PORT).start()
@@ -1462,6 +1706,7 @@ class SkimAgent:
             "message": self.message,
             "targetCategory": self.target_category,
             "targetUrl": self.target_url,
+            "gallery": self._next_gallery(),
         }
 
     async def _handle_status(self, request: web.Request) -> web.Response:
@@ -1493,8 +1738,72 @@ class SkimAgent:
                 self._queued_ids.add(item.item_id)
                 self._queue.append(item)
                 self.accepted += 1
+            self._start_name_check()
             self._wake.set()
         return web.json_response(self._state())
+
+    def _start_name_check(self) -> None:
+        check = getattr(self._judge, "check_names", None)
+        fresh = [i for i in self._queue if i.item_id not in self._name_tasks]
+        if check and fresh:
+            task = asyncio.create_task(check(fresh))
+            self._name_tasks.update({i.item_id: task for i in fresh})
+
+    async def _name_issue(self, item: SkimItem) -> Optional[item_names.NameIssue]:
+        task = self._name_tasks.get(item.item_id)
+        if task is None:
+            return None
+        try:
+            return (await asyncio.shield(task)).get(item.item_id)
+        except Exception as error:
+            print(f"[SKIM] cek nama gagal: {type(error).__name__}")
+            return None
+
+    async def _handle_gallery(self, request: web.Request) -> web.Response:
+        """Alamat gambar lain satu figure, dibaca extension dari halaman itemnya."""
+        payload = await _read_json(request)
+        item_id = payload.get("itemId")
+        if type(item_id) is not int:
+            return web.json_response({"error": "itemId tidak valid"}, status=400)
+        waiting = self._gallery.pop(item_id, None)
+        if waiting:
+            urls = clean_gallery(payload.get("images"), waiting[1].image_url)
+            if urls:
+                task = asyncio.create_task(self._judge_gallery(urls, *waiting[1:]))
+                self._gallery_tasks.add(task)
+                task.add_done_callback(self._gallery_tasks.discard)
+            else:
+                print(f"[SKIM] gambar lain #{item_id} tidak ketemu di halaman item")
+        return web.json_response(self._state())
+
+    async def _judge_gallery(
+        self, urls: list[str], item: SkimItem, seen: Observation, facts: ImageFacts,
+        issue: Optional[item_names.NameIssue],
+    ) -> None:
+        try:
+            result = await self._judge.view_gallery(urls[:MAX_GALLERY], item.image_url, seen.kolase)
+        except Exception as error:
+            print(f"[SKIM] gambar lain #{item.item_id} gagal dinilai: {type(error).__name__}")
+            return
+        if result is None:
+            return
+        own, views = result
+        print(f"[SKIM] gambar lain #{item.item_id}: panel kecil {own or '-'}, lainnya {', '.join(views)}")
+        if own in ("belakang", "serong_belakang"):
+            own = "belakang"
+            # Gambar utamanya ternyata sudah memakai foto belakang.
+            seen = seen.model_copy(update={"kecil_2": "belakang"})
+        elif own == "zoom":
+            # Panelnya cuma sedikit terpotong. "Samping" kadang ternyata foto belakang, jadi kalau ada foto
+            # belakang di gambar lain, pemilik yang memutuskan. "Depan" tidak pernah tertukar dengan belakang.
+            if seen.kecil_2 == "samping":
+                views = ["serong_belakang" if view == "belakang" else view for view in views]
+        elif own not in ("samping", "depan", ""):
+            return  # panelnya tidak jelas, jadi saran awal tetap dipakai
+        # Belum semua gambar terlihat: "tidak ada foto belakang" belum bisa disimpulkan.
+        complete = len(views) >= item.image_count - 1 and "ragu" not in views
+        if complete or {"belakang", "serong_belakang"} & {own, *views}:
+            self.store.update_verdict(item, decide(item, seen, facts, Gallery(tuple(views), complete), issue))
 
     def _learn(self, raw_items: list) -> None:
         """Mode belajar: simpan kartu yang sudah ditandai, tanpa AI dan tanpa saran."""
@@ -1662,8 +1971,11 @@ class SkimAgent:
         seen, model = await self._judge(batch)
         for item in batch:
             observation = seen.get(item.item_id)
-            verdict = decide(item, observation, self._facts.pop(item.item_id, ImageFacts()))
-            self.store.save_prediction(item, verdict, observation, model)
+            facts = self._facts.pop(item.item_id, ImageFacts())
+            issue = await self._name_issue(item)
+            self.store.save_prediction(item, decide(item, observation, facts, None, issue), observation, model)
+            if hasattr(self._judge, "view_gallery") and needs_gallery(item, observation, facts):
+                self._gallery[item.item_id] = (time.monotonic(), item, observation, facts, issue)
         self.judged += len(batch)
         if self.active:
             self.message = "menunggu kartu berikutnya"

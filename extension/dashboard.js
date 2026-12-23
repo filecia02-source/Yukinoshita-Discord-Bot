@@ -8,8 +8,8 @@
 
   const send = async () => {
     if (location.pathname.replace(/\/$/, "") !== PATH) return;
-    const text = (document.querySelector("main") || document.body).innerText.slice(0, 20000);
-    if (!/barang ditandai/i.test(text)) return;
+    const text = (document.querySelector("main") || document.body).innerText.slice(0, 60000);
+    if (!/barang ditandai|perlu fofis belum difoto/i.test(text)) return;
     // Tab di belakang bisa berhenti memperbarui diri, jadi umur datanya ikut dikirim.
     if (text !== lastText || document.visibilityState === "visible") freshAt = Date.now();
     lastText = text;

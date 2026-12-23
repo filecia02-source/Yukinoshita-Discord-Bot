@@ -5,7 +5,7 @@
 <p align="center"><b>Yukinoshita memeriksa gambarnya. Kamu yang memutuskan.</b><br>Auto Skim untuk kyou.id, progress KPI, dan laporan harian, semuanya dari Discord.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-128%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 128 passing">
+  <img src="https://img.shields.io/badge/Tests-144%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 145 passing">
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
   <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
   <img src="https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3">
@@ -83,7 +83,13 @@ Yang meragukan tidak ditebak. Item **ragu** menunggu di tab sendiri: klik **Chec
 - **Perlu Foto Fisik:** merch masih memakai gambar resmi.
 - **Bad Main Image:** bukan kolase yang benar, atau latarnya kain, meja, atau oranye redup.
 - **Wrong Item Name:** barang di gambar tidak cocok dengan nama item. Di manga, nomor jilid di sampul dibandingkan
-  dengan nomor di nama item.
+  dengan nomor di nama item. Untuk figure, dugaan ini hanya jadi catatan dan itemnya masuk ragu.
+- **Typo judul seri** juga masuk Wrong Item Name, di semua kategori. Misalnya "Jujutsu Kaizen" yang seharusnya
+  "Jujutsu Kaisen". Ejaan yang sama-sama benar, seperti Bungo dan Bungou, tidak dianggap typo.
+
+Untuk Prize dan Scale Figure, Yukinoshita juga mengecek gambar lain di halaman itemnya kalau gambar utama belum punya
+foto belakang. Kalau ternyata ada, sarannya jadi **Revision**. Kalau fotonya serong atau
+panel di gambar utama kurang jelas, hasilnya ragu.
 
 AI hanya melaporkan apa yang terlihat. Keputusannya dibuat oleh kode, yang juga mengukur sendiri warna latar merch.
 Kalau keduanya bertentangan, hasilnya ragu.
@@ -111,6 +117,9 @@ Dibandingkan dengan tanda yang dibuat staf di kyou.id, Desember 2026, dengan mes
 - Contoh Plush dan Acrylic Stand masih sedikit. Nendoroid baru 8 item.
 - **Wrong Item Name** diuji dengan nama yang sengaja ditukar: ketahuan 18 dari 20 jilid manga dan 15 dari 16 merch.
   Dari 40 nama yang benar, 1 keliru dianggap salah.
+- **Typo judul seri** diuji AI dengan 60 typo buatan: ketahuan 54. Dari 707 nama asli, tidak ada yang keliru dianggap typo.
+- **Cek gambar lain:** 19 dari 20 foto belakang dikenali. Di uji pertama langsung di kyou.id, 7 dari 8 figure yang dicek
+  bisa disimpulkan, dan 1 di antaranya keliru. Penyebabnya sudah diperbaiki.
 
 ## Cara pakai
 
@@ -183,6 +192,8 @@ sudah lama, jam terakhirnya ikut ditulis.
 ![Contoh hasil /progress dan riwayat KPI di Discord](docs/7-progress.png)
 
 - `/progress tampil:Riwayat`: capaian per hari, plus berapa kali target tercapai minggu dan bulan ini.
+- Buka **Arrival Mode** sekali, lalu `/progress` ikut menampilkan jumlah barang yang belum dipilah per batch. Daftar
+  barangnya bisa ditanya lewat obrolan.
 - Pengingat di channel `work` (10:00-19:00) kalau pace kurang untuk mengejar target, paling sering tiap 2 jam, dan kalau ada
   Arrival yang belum dipilah. Datanya paling lama 30 menit, jadi buka tab Image Review sesekali atau taruh di jendela
   yang tetap terlihat. Matikan dengan `/progress pengingat:Mati`.

@@ -58,6 +58,63 @@ Checked
 """
 
 
+ARRIVAL_PAGE = """Image Review
+Arrival Mode
+0j 00m di mode ini
+Pause
+Ganti mode
+Barang dateng yang belum beres
+Semua batch yang diabsen gudang (Arrival, atau DMPJ yang belum masuk Convert) sejak KPI Arrival mulai. Belum dipilah: 3 · Perlu fofis belum difoto: 32.
+PL 1001 PL 1002 + MK1 PL 1003 · CN · diabsen 21 Des 2026, 17.00 · 22 barang
+udah 2 hari kerja · foto ≤ 3 hari kerja
+Hijikata Toshiro Iridescent Brushed Badge - Gintama
+#253058 · 1 gambar
+Perlu fofis · belum difoto
+Image Manager
+Sakata Gintoki Umbrella - Gintama
+#253084 · 1 gambar
+Perlu fofis
+Nggak perlu
+PL 1004 · JP · diabsen 23 Des 2026, 09.00 · 1 barang
+udah 0 hari kerja · dipilah ≤ 1 hari kerja
+Characters' Keyboard Deskmat - Gintama
+#253092 · 1 gambar
+Belum dipilah
+"""
+
+
+class ArrivalTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = skim.SkimStore(Path(self.tmp.name) / "s.db")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_only_unsorted_items_are_kept(self) -> None:
+        found = dashboard.parse_arrival(ARRIVAL_PAGE)
+        self.assertEqual(found["unsorted"], 3)
+        self.assertEqual([i["id"] for i in found["items"]], [253084, 253092])
+        self.assertEqual(found["items"][1], {
+            "id": 253092, "name": "Characters' Keyboard Deskmat - Gintama",
+            "batch": "PL 1004 (JP), diabsen 23 Des 2026, 09.00"})
+
+    def test_separators_on_their_own_line(self) -> None:
+        found = dashboard.parse_arrival(ARRIVAL_PAGE.replace(" · ", "\n·\n"))
+        self.assertEqual(found, dashboard.parse_arrival(ARRIVAL_PAGE))
+
+    def test_other_mode_keeps_both_kinds_of_data(self) -> None:
+        self.assertTrue(dashboard.save(self.store, PAGE, 0, NOW))
+        self.assertEqual(dashboard.arrival(self.store, NOW), "")
+        self.assertTrue(dashboard.save(self.store, ARRIVAL_PAGE, 0, NOW))
+        self.assertIn("576", dashboard.summary(self.store, NOW))
+        text = dashboard.arrival(self.store, NOW, items=60)
+        self.assertIn("3 barang belum dipilah", text)
+        self.assertIn("253092 Characters", text)
+        self.assertNotIn("Hijikata", text)
+        self.assertNotIn("253092", dashboard.arrival(self.store, NOW))
+
+
 class DashboardTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
