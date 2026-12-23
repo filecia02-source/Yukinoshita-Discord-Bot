@@ -1,8 +1,8 @@
-<p align="center"><img src="docs/0-hero.png" alt="Yukinoshita memeriksa gambarnya, kamu yang memutuskan" width="100%"></p>
+<p align="center"><img src="docs/0-hero.png" alt="Yukinoshita: memeriksa gambar utama produk di kyou.id, lalu menyarankan Checked atau Revision" width="100%"></p>
 
 <h1 align="center">Yukinoshita</h1>
 
-<p align="center"><b>Yukinoshita memeriksa gambarnya. Kamu yang memutuskan.</b><br>Auto Skim untuk kyou.id, progress KPI, dan laporan harian, semuanya dari Discord.</p>
+<p align="center">Bot Discord dan extension Chrome untuk pekerjaan DB Image di Kyou:<br>skim gambar produk kyou.id, progress KPI, dan laporan D2D.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Tests-161%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 161 passing">
@@ -16,154 +16,185 @@
 
 <p align="center">
   <a href="#auto-skim">Auto Skim</a> •
+  <a href="#standar-per-kategori">Standar per kategori</a> •
   <a href="#hasil-uji">Hasil uji</a> •
-  <a href="#cara-pakai">Cara pakai</a> •
+  <a href="#perintah-skim">Perintah</a> •
   <a href="#pemasangan">Pemasangan</a> •
-  <a href="#tanya-data-lewat-obrolan">Tanya data</a> •
-  <a href="#fitur-discord-lainnya">Fitur Discord lainnya</a> •
+  <a href="#fitur-discord">Fitur Discord</a> •
   <a href="#keamanan-dan-privasi">Privasi</a>
 </p>
 
 ---
 
-Mengecek ratusan gambar produk satu per satu itu melelahkan, dan yang keliru gampang terlewat. Yukinoshita membuka
-halamannya, memeriksa tiap gambar utama, lalu menyarankan **Checked** atau **Revision** lengkap dengan alasannya. Kamu
-tinggal mengecek dan menyetujui.
+Yukinoshita membuka halaman kategori di kyou.id, memeriksa gambar utama tiap item, lalu menyarankan **Checked** atau
+**Revision** beserta alasannya. Staf memeriksa saran itu dan menyetujuinya dari satu halaman.
 
-- **Skim per kategori.** Figure, Nendoroid, merch, dan manga, masing-masing dengan standarnya sendiri.
-- **Kamu pegang keputusan akhir.** Revision selalu menunggu persetujuanmu. Checked juga, kecuali kamu menyalakan
-  Checked otomatis.
-- **Laporan terisi sendiri.** Jumlah Checked dan Revision langsung masuk ke D2D jam 19:00.
-
-Bentuknya bot Discord dan extension Chrome, dibuat untuk pekerjaan DB Image di Kyou.
+- **10 kategori:** Prize Figure, Scale Figure, Mini Figure, Nendoroid, Keychain, Badge, Acrylic Stand, Plush,
+  Miscellaneous, dan Japanese Manga.
+- **Revision selalu menunggu persetujuan.** Checked juga, kecuali Checked otomatis dinyalakan.
+- **Jumlah Checked dan Revision** masuk ke laporan D2D jam 19:00.
 
 ## Auto Skim
 
-![Alur Auto Skim dari Discord sampai laporan, beserta pengamannya](docs/3-cara-kerja.png)
+![Lima langkah Auto Skim dan daftar pengamannya](docs/3-cara-kerja.png)
 
-### 1. Pilih kategori, sisanya jalan sendiri
+### Saran di kartu item
 
-Satu perintah di Discord, lalu Yukinoshita membuka jendela Chrome-nya sendiri, menilai semua kartu, dan pindah ke
-halaman berikutnya. Tabmu tidak diganggu.
+Satu perintah di Discord membuka jendela Chrome terpisah. Halaman berganti sendiri setelah semua kartu dinilai.
 
-![Jendela Yukinoshita dengan saran Revision, Checked, dan ragu di kartu item](docs/1-mode-saran.png)
+![Kartu item Keychain dengan saran Revision, Checked, dan ragu](docs/1-mode-saran.png)
 
-| Warna | Arti |
-| --- | --- |
-| Oranye | **Revision**: ada yang perlu diperbaiki, alasannya tertulis di kartu |
-| Hijau | **Checked**: gambar sudah sesuai standar |
-| Abu-abu | **Ragu**: Yukinoshita tidak yakin, jadi kamu yang memutuskan |
+### Persetujuan
 
-### 2. Cek sekilas, setujui sekaligus
+Semua saran terkumpul di halaman riwayat. Bisa disaring per kategori, tanggal, atau alasan, lalu disetujui atau ditolak
+satu per satu maupun sekaligus.
 
-Semua saran terkumpul di satu halaman. Saring per kategori, tanggal, atau alasan, pilih yang sudah kamu cek, lalu
-setujui atau tolak bersamaan. Ada alasan yang kurang pas? Klik untuk membuangnya.
+![Halaman riwayat kategori Badge dengan tiga item dicentang](docs/2-riwayat.png)
 
-![Halaman riwayat disaring ke Acrylic Stand dengan tiga item dipilih](docs/2-riwayat.png)
-
-Begitu disetujui, tab pekerja menandainya di kyou.id satu per satu. Kamu bisa lanjut mengecek yang lain.
+Item yang disetujui ditandai di kyou.id oleh tab pekerja, satu per satu.
 
 ![Status antrean tab pekerja di kartu item](docs/5-tab-pekerja.png)
 
-Yang meragukan tidak ditebak. Item **ragu** menunggu di tab sendiri: klik **Checked**, atau pilih alasannya lalu klik
-**Revision**.
+Item ragu tidak diberi saran. Sebabnya ditulis di kartu, dan staf yang memilih Checked atau Revision.
 
-![Tab Ragu dengan tombol Checked, Revision, dan pilihan alasan](docs/6-ragu.png)
+![Tab Ragu dengan sebab keraguan di tiap kartu](docs/6-ragu.png)
 
-#### Checked otomatis (bawaannya mati)
+### Checked otomatis
 
-Item yang benar-benar sesuai aturan bisa ditandai Checked tanpa menunggu persetujuan. Syaratnya: tidak ada keraguan,
-nama sudah dicek, gambarnya masih sama, dan belum punya tanda. Untuk figure, Claude dan Gemini harus sama-sama setuju.
+Bawaannya mati. Kalau dinyalakan, item ditandai Checked tanpa persetujuan hanya jika semua syarat ini terpenuhi:
 
-1. **Uji kering dulu:** `/skim aksi:Mulai kategori:Keychain otomatis:Uji kering termasuk_lama:True`. Tidak ada yang
-   ditandai. Hasilnya dibandingkan dengan tanda yang sudah ada, dan kategori itu lulus setelah 25 cocok berturut-turut,
-   ditambah 10 item Revision terakhir yang tidak satu pun disarankan Checked.
-   Mau sekaligus? Pilih `kategori:4 merch berurutan`, `Prize + Scale Figure berurutan`, atau `Semua 6 kategori berurutan`.
-2. **Nyalakan:** `/skim aksi:Mulai kategori:Keychain otomatis:Checked`, maksimal 300 item per hari.
-3. **Cek hasilnya** di tab **Otomatis** pada halaman riwayat. Kalau satu saja salah, fitur ini mati sampai kamu
-   nyalakan lagi.
+- hasil penilaiannya Checked tanpa keraguan, dan nama itemnya sudah dicek;
+- item punya minimal dua gambar dan belum punya tanda;
+- gambarnya tidak berubah sejak dinilai;
+- untuk figure, Claude dan Gemini sama-sama setuju.
 
-Tersedia untuk Keychain, Badge, Acrylic Stand, Miscellaneous, Prize Figure, dan Scale Figure. `/skim aksi:Stop`
-langsung menghentikan antreannya. Item otomatis yang belum kamu cek tidak dihitung sebagai saran yang tepat.
+Cara menyalakannya:
 
-### 3. Tiap kategori punya standarnya
+1. **Uji kering:** `/skim aksi:Mulai kategori:Keychain otomatis:Uji kering termasuk_lama:True`. Tidak ada item yang
+   ditandai. Kategori lulus kalau 25 saran Checked terakhir cocok dengan tanda staf, dan 10 item Revision terakhir
+   tidak ada yang disarankan Checked.
+2. **Nyalakan:** `/skim aksi:Mulai kategori:Keychain otomatis:Checked`. Maksimal 300 item per hari.
+3. **Periksa hasilnya** di tab **Otomatis**. Satu item ditandai **Salah** langsung mematikan fitur ini.
 
-![Contoh gambar yang sesuai standar dan yang perlu diperbaiki untuk tiap kategori](docs/4-standar.png)
+![Tab Otomatis dengan contoh acak yang perlu dicek lebih dulu](docs/10-checked-otomatis.png)
 
-| Kategori | Standar gambar utama | Aturan lengkap |
-| --- | --- | --- |
-| Prize / Scale Figure | Kolase 3 panel: satu zoom, dua seluruh badan (depan dan belakang) | [skim_rules.md](skim_rules.md) |
-| Nendoroid / Mini Figure | Kolase 3 panel, semuanya seluruh badan, tanpa pose kembar | [skim_rules_mini.md](skim_rules_mini.md) |
-| Keychain, Badge, Acrylic Stand, Plush, Miscellaneous, Japanese Manga | Foto fisik di kertas oranye terang, khusus Ready Stock | [skim_rules_merch.md](skim_rules_merch.md) |
+Tersedia untuk Keychain, Badge, Acrylic Stand, Miscellaneous, Prize Figure, dan Scale Figure. Beberapa kategori bisa
+dijalankan sekaligus lewat `4 merch berurutan`, `Prize + Scale Figure berurutan`, atau `Semua 6 kategori berurutan`.
 
-- **Image only 1:** gambar item cuma satu, berlaku di semua kategori.
-- **Perlu Foto Fisik:** merch masih memakai gambar resmi.
-- **Bad Main Image:** bukan kolase yang benar, atau latarnya kain, meja, atau oranye redup.
-- **Wrong Item Name:** barang di gambar tidak cocok dengan nama item. Di manga, nomor jilid di sampul dibandingkan
-  dengan nomor di nama item. Untuk figure, dugaan ini hanya jadi catatan dan itemnya masuk ragu.
-- **Typo judul seri** juga masuk Wrong Item Name, di semua kategori. Misalnya "Jujutsu Kaizen" yang seharusnya
-  "Jujutsu Kaisen". Ejaan yang sama-sama benar, seperti Bungo dan Bungou, tidak dianggap typo.
+## Standar per kategori
 
-Untuk Prize dan Scale Figure, Yukinoshita juga mengecek gambar lain di halaman itemnya kalau gambar utama belum punya
-foto belakang. Kalau ternyata ada, sarannya jadi **Revision**. Kalau fotonya serong atau
-panel di gambar utama kurang jelas, hasilnya ragu.
+AI hanya melaporkan isi gambar. Keputusannya dibuat kode berdasarkan aturan kategori. Untuk merch, kode juga mengukur
+warna latarnya. Kalau hasil keduanya bertentangan, item masuk ragu.
 
-Untuk merch yang gambar utamanya masih gambar resmi, gambar lain di halamannya juga dicek:
+| Alasan Revision | Artinya |
+| --- | --- |
+| **Bad Main Image** | Kolase tidak sesuai standar, atau latarnya bukan kertas oranye terang |
+| **Perlu Foto Fisik** | Gambar utama merch masih gambar resmi |
+| **Image only 1** | Item cuma punya satu gambar, berlaku di semua kategori |
+| **Wrong Item Name** | Barang, nomor jilid, atau ejaan judul seri tidak cocok dengan nama item |
 
-- Ada foto fisik yang jelas: **Revision**, karena foto itu yang seharusnya jadi gambar utama.
-- Foto fisiknya tidak menjelaskan isi item, misalnya set di dalam amplop: **Checked**, gambar resmi memang yang dipakai.
-  Ini selalu menunggu persetujuanmu, tidak pernah Checked otomatis.
-- Tidak ada foto fisik: **Revision**, perlu difoto.
+### Figure dan Nendoroid
 
-AI hanya melaporkan apa yang terlihat. Keputusannya dibuat oleh kode, yang juga mengukur sendiri warna latar merch.
-Kalau keduanya bertentangan, hasilnya ragu.
+![Contoh nyata kolase figure dan Nendoroid yang Checked, ragu, dan Revision](docs/4-standar-figure.jpg)
+
+- **Prize dan Scale Figure:** satu panel zoom, dua panel seluruh badan (depan dan belakang).
+  Aturan: [skim_rules.md](skim_rules.md).
+- **Nendoroid dan Mini Figure:** tiga panel seluruh badan dengan pose berbeda.
+  Aturan: [skim_rules_mini.md](skim_rules_mini.md).
+- Kalau kolase belum punya foto belakang, gambar lain di halaman item ikut diperiksa. Fotonya ada: **Revision**. Fotonya
+  serong atau panelnya kurang jelas: **ragu**.
+- Dugaan barang tidak cocok dengan nama hanya jadi catatan, dan itemnya masuk ragu.
+
+### Merch
+
+![Contoh nyata Keychain, Badge, Acrylic Stand, Plush, dan Miscellaneous yang Checked, Revision, dan ragu](docs/4-standar-merch.jpg)
+
+- Gambar utama harus foto fisik di kertas oranye terang. Hanya item **Ready Stock** yang dinilai.
+  Aturan: [skim_rules_merch.md](skim_rules_merch.md).
+- Kalau gambar utamanya masih gambar resmi, gambar lain di halaman item menentukan hasilnya:
+
+| Gambar lain | Hasil |
+| --- | --- |
+| Ada foto fisik yang jelas | **Revision**, foto itu yang seharusnya jadi gambar utama |
+| Foto fisiknya tidak menjelaskan isi item, misalnya set di dalam amplop | **Checked**, tapi selalu menunggu persetujuan |
+| Tidak ada foto fisik | **Revision**, perlu difoto |
+
+### Japanese Manga
+
+![Contoh nyata manga yang Checked dan Revision, termasuk nomor jilid yang tidak cocok](docs/4-standar-manga.jpg)
+
+- Standar fotonya sama dengan merch, dan nomor jilid di sampul dibandingkan dengan nama item.
+- Typo judul seri dicek di semua kategori, misalnya "Jujutsu Kaizen" yang seharusnya "Jujutsu Kaisen". Ejaan yang
+  sama-sama lazim, seperti Bungo dan Bungou, tidak dianggap typo.
 
 ## Hasil uji
 
-Dibandingkan dengan tanda yang dibuat staf di kyou.id, Desember 2026, dengan mesin AI bawaan tiap kategori:
+**Saran Checked, 23 Desember 2026.** Uji kering dengan aturan versi sekarang, dibandingkan dengan tanda staf:
 
-| Kategori | Mesin | Item | Saran Checked tepat | Saran Revision tepat | Ragu |
-| --- | --- | --- | --- | --- | --- |
-| Keychain | Claude Haiku | 93 | 58 dari 58 | 30 dari 32 | 3 |
-| Badge | Claude Haiku | 78 | 31 dari 31 | 44 dari 44 | 3 |
-| Japanese Manga | Claude Haiku | 93 | 10 dari 11 | 82 dari 82 | 0 |
-| Miscellaneous | Claude Haiku | 41 | 29 dari 29 | 12 dari 12 | 0 |
-| Plush | Claude Haiku | 16 | 2 dari 3 | 12 dari 12 | 1 |
-| Acrylic Stand | Claude Haiku | 13 | 9 dari 9 | 2 dari 2 | 2 |
-| Prize / Scale Figure | Claude Haiku | 207 | 34 dari 35 | 95 dari 104 | 68 |
-| Nendoroid / Mini Figure | Claude Haiku | 8 | 2 dari 2 | 1 dari 1 | 5 |
+| Kategori | Cocok | Uji kering |
+| --- | --- | --- |
+| Acrylic Stand | 69 dari 69 | Lulus |
+| Keychain | 59 dari 59 | Lulus |
+| Badge | 46 dari 46 | Lulus |
+| Miscellaneous | 38 dari 38 | Lulus |
+| Scale Figure | 37 dari 37 | Belum, pembanding Revision baru 1 dari 10 |
+| Prize Figure | 31 dari 31 | Lulus |
 
-- Angka Keychain, Badge, Figure, dan Nendoroid dihitung ulang pada item yang juga dipakai memperbaiki aturan. Hasil di
-  item baru bisa lebih rendah.
-- Sekitar sepertiga Figure dinilai ragu. Itu sengaja: item yang sering salah dilihat AI diserahkan ke staf.
+- Untuk 43 Badge dan 14 Keychain, staf memutuskan setelah melihat sarannya. Sisanya sudah bertanda sebelum dinilai.
+- Uji langsung pertama: 10 Keychain ditandai otomatis, dan semuanya benar setelah dicek staf.
+
+**Saran Revision lebih sering meleset.** Dari 194 saran yang bisa dibandingkan di hari yang sama, 52 cocok. Dari 142 yang
+tidak cocok, 128 adalah item yang sudah bertanda Checked di kyou.id, dan 65 di antara 142 itu dinilai masih memakai gambar
+resmi. Karena itu Revision tidak pernah otomatis.
+
+<details>
+<summary><b>Uji sebelumnya, 21 sampai 22 Desember 2026</b></summary>
+
+Dibandingkan dengan tanda staf, memakai Claude Haiku:
+
+| Kategori | Item | Saran Checked tepat | Saran Revision tepat | Ragu |
+| --- | --- | --- | --- | --- |
+| Prize / Scale Figure | 207 | 34 dari 35 | 95 dari 104 | 68 |
+| Keychain | 93 | 58 dari 58 | 30 dari 32 | 3 |
+| Japanese Manga | 93 | 10 dari 11 | 82 dari 82 | 0 |
+| Badge | 78 | 31 dari 31 | 44 dari 44 | 3 |
+| Miscellaneous | 41 | 29 dari 29 | 12 dari 12 | 0 |
+| Plush | 16 | 2 dari 3 | 12 dari 12 | 1 |
+| Acrylic Stand | 13 | 9 dari 9 | 2 dari 2 | 2 |
+| Nendoroid / Mini Figure | 8 | 2 dari 2 | 1 dari 1 | 5 |
+
+- Keychain, Badge, Figure, dan Nendoroid dihitung ulang pada item yang juga dipakai memperbaiki aturan, jadi hasil di item
+  baru bisa lebih rendah.
 - Tiga tanda Badge dikoreksi staf setelah dicek ulang.
-- Ke-82 Revision di Japanese Manga adalah item yang gambarnya cuma satu, jadi penilaian fotonya baru teruji di 11 item.
-- Contoh Plush dan Acrylic Stand masih sedikit. Nendoroid baru 8 item.
-- **Wrong Item Name** diuji dengan nama yang sengaja ditukar: ketahuan 18 dari 20 jilid manga dan 15 dari 16 merch.
-  Dari 40 nama yang benar, 1 keliru dianggap salah.
-- **Typo judul seri** diuji AI dengan 60 typo buatan: ketahuan 54. Dari 707 nama asli, tidak ada yang keliru dianggap typo.
-- **Cek gambar lain:** 19 dari 20 foto belakang dikenali. Di uji pertama langsung di kyou.id, 7 dari 8 figure yang dicek
-  bisa disimpulkan, dan 1 di antaranya keliru. Penyebabnya sudah diperbaiki.
+- Ke-82 Revision di Japanese Manga adalah item dengan satu gambar. Penilaian fotonya baru teruji di 11 item.
+- **Wrong Item Name**, dengan nama yang sengaja ditukar: ketahuan 18 dari 20 jilid manga dan 15 dari 16 merch. Dari 40 nama
+  yang benar, 1 keliru dianggap salah.
+- **Typo judul seri**, dengan 60 typo buatan: ketahuan 54. Dari 707 nama asli, tidak ada yang keliru dianggap typo.
+- **Gambar lain figure:** 19 dari 20 foto belakang dikenali.
 
-## Cara pakai
+</details>
 
-Semua lewat perintah `/skim` di Discord:
+## Perintah skim
 
 | Perintah | Fungsi |
 | --- | --- |
 | `/skim aksi:Mulai kategori:Badge` | Mulai skim satu kategori |
-| `/skim aksi:Riwayat` | Lihat hasil, atau klik ikon extension untuk menyetujui |
-| `/skim aksi:Status` | Lihat perkembangan sesi |
-| `/skim aksi:Laporan` | Lihat akurasi dibanding tandamu |
-| `/skim aksi:Stop` | Hentikan sesi |
+| `/skim aksi:Riwayat` | Lihat hasil. Persetujuan lewat ikon extension |
+| `/skim aksi:Status` | Lihat perkembangan sesi dan uji kering |
+| `/skim aksi:Laporan` | Lihat akurasi dibanding tanda staf |
+| `/skim aksi:Stop` | Hentikan sesi dan antrean Checked otomatis |
 
-Opsi tambahan untuk `aksi:Mulai`:
+Opsi untuk `aksi:Mulai`:
 
-- `mode:Saran` (bawaan) menampilkan saran di kartu.
-- `mode:Bayangan` menguji akurasi: saran disembunyikan, kamu menandai dan pindah halaman seperti biasa.
-- `mode:Belajar kategori baru` mencatat gambar dan tanda yang sudah ada, tanpa menilai.
-- `mesin:` mengganti AI. Kalau kosong, semua kategori memakai Claude Haiku. Pilihan lainnya Gemini.
-- `batas:` jumlah item maksimal per sesi, bawaannya 100.
+| Opsi | Fungsi |
+| --- | --- |
+| `batas:` | Jumlah item maksimal per sesi, bawaannya 100 |
+| `otomatis:` | `Uji kering` atau `Checked` |
+| `termasuk_lama:True` | Nilai juga item yang sudah punya tanda |
+| `mesin:` | Claude Haiku (bawaan) atau Gemini |
+| `mode:Saran` | Bawaan. Saran tampil di kartu |
+| `mode:Bayangan` | Saran disembunyikan, untuk menguji akurasi |
+| `mode:Belajar kategori baru` | Mencatat gambar dan tanda yang sudah ada, tanpa menilai |
 
 Jangan minimize jendela Yukinoshita dan tab pekerja, karena Chrome memperlambat tab yang tidak terlihat.
 
@@ -186,53 +217,41 @@ Butuh PC Windows, Python 3.13, dan Chrome yang sudah login ke kyou.id.
    Jalankan bot lebih dulu, karena bot yang membuat token lokal untuk extension.
 5. Di Discord, ketik `/skim aksi:Mulai kategori:Badge`.
 
-## Tanya data lewat obrolan
+## Fitur Discord
 
-Tidak perlu hafal perintah. Mention `@Yukinoshita`, kirim DM, atau pakai `/tanya`, lalu tanya seperti ke teman kerja.
-Jawabannya memakai data terbaru, dan hanya untuk pemilik bot.
+### Tanya data skim
+
+Mention `@Yukinoshita`, kirim DM, atau pakai `/tanya`. Data skim hanya dijawab untuk pemilik bot.
 
 ![Contoh tanya jawab data skim di Discord](docs/9-obrolan.png)
 
-Coba tanyakan:
-
-- `minta data screening terbaru`
-- `kemarin aku nandain berapa? kategori apa aja`
-- `keychain hari ini yang only 1 apa aja`
-- `item 176920 kenapa direvisi`
-- `masih ada yang ragu ga?`
-- `progress hari ini sudah berapa?`
-
-Angkanya dihitung oleh kode, AI hanya menyusun kalimatnya. Untuk memulai skim atau menandai item, tetap pakai `/skim`
-dan halaman riwayat.
+Contoh pertanyaan: `kemarin aku nandain berapa?`, `keychain hari ini yang only 1 apa aja`, `item 176920 kenapa direvisi`.
+Angkanya dihitung kode, AI hanya menyusun kalimatnya.
 
 ### Progress KPI
 
-Sudah sampai mana hari ini, dan masih terkejar atau tidak? Ketik `/progress` untuk melihat persen target, jumlah item,
-pace, dan proyeksi akhir hari.
-
-Angkanya dibaca extension dari halaman Image Review di `team.kyou.id`, jadi biarkan tab itu terbuka. Kalau datanya
-sudah lama, jam terakhirnya ikut ditulis.
+`/progress` menampilkan persen target, jumlah item, pace, dan proyeksi akhir hari. `/progress tampil:Riwayat` menampilkan
+capaian hari sebelumnya.
 
 ![Contoh hasil /progress dan riwayat KPI di Discord](docs/7-progress.png)
 
-- `/progress tampil:Riwayat`: capaian per hari, plus berapa kali target tercapai minggu dan bulan ini.
-- Buka **Arrival Mode** sekali, lalu `/progress` ikut menampilkan jumlah barang yang belum dipilah per batch. Daftar
-  barangnya bisa ditanya lewat obrolan.
-- Pengingat di channel `work` (10:00-19:00) kalau pace kurang untuk mengejar target, paling sering tiap 2 jam, dan kalau ada
-  Arrival yang belum dipilah. Datanya paling lama 30 menit, jadi buka tab Image Review sesekali atau taruh di jendela
-  yang tetap terlihat. Matikan dengan `/progress pengingat:Mati`.
+- Angkanya dibaca extension dari halaman Image Review di `team.kyou.id`, jadi tab itu perlu tetap terbuka.
+- Setelah **Arrival Mode** dibuka sekali, jumlah barang yang belum dipilah ikut ditampilkan per batch.
 
-## Fitur Discord lainnya
+### Pesan terjadwal
 
-Hal rutin yang tidak perlu kamu ingat lagi:
+![Contoh pengingat KPI, akurasi mingguan, dan laporan D2D](docs/8-otomatis.png)
 
-![Contoh pengingat KPI, akurasi mingguan, dan laporan D2D yang dikirim otomatis](docs/8-otomatis.png)
+- **Pengingat KPI**, 10:00-19:00 di channel `work`, paling sering tiap 2 jam. Dikirim kalau pace kurang atau ada Arrival yang
+  belum dipilah, dan hanya kalau datanya belum lewat 30 menit. Matikan dengan `/progress pengingat:Mati`.
+- **Akurasi mingguan**, tiap Senin mulai 09:00 di channel `work`.
+- **Laporan D2D**, 19:00 WIB atau lewat `/laporan`. Tanda yang dibuat saat bot mati dikirim ulang oleh extension, atau
+  dilengkapi dari angka Image Review.
 
-- **Laporan D2D:** `/laporan`, dan otomatis jam 19:00 WIB. Jumlah Revision dan Checked dari kyou.id terisi sendiri.
-  Tanda yang dibuat saat bot mati dikirim ulang oleh extension, atau dilengkapi dari angka Image Review.
-- **Akurasi mingguan:** tiap Senin mulai 09:00 di channel `work`, per kategori, dengan peringatan kalau turun.
+### Lainnya
+
 - **Rencana kerja:** `/plan` untuk Full Skim atau Full Revisi.
-- **Obrolan:** mention `@Yukinoshita`, `/tanya`, `/ringkas`. Bisa membaca gambar, PDF, teks, dan isi tautan.
+- **Obrolan:** `/tanya` dan `/ringkas`. Bisa membaca gambar, PDF, teks, dan isi tautan.
 - **Memori dan pengingat:** `/ingat`, `/memori`, `/ingetin`.
 
 Daftar lengkapnya ada di `/bantuan`.
@@ -250,12 +269,12 @@ docs/                Gambar README
 
 ## Keamanan dan privasi
 
-- Revision tidak pernah ditandai tanpa persetujuanmu. Checked otomatis hanya jalan kalau kamu nyalakan. Item yang
-  sudah punya tanda tidak diubah.
+- Revision tidak pernah ditandai tanpa persetujuan. Checked otomatis hanya jalan kalau dinyalakan. Item yang sudah punya
+  tanda tidak diubah.
 - Extension memakai sesi login di Chrome. Password tidak disimpan.
 - Token dan data kerja hanya ada di PC (`.env`, `bot_config.json`, `data/`, `extension/config.local.json`) dan
   dikecualikan dari Git.
-- Gambar item dikirim ke Claude atau Gemini untuk dinilai. Saat kamu mengobrol, ringkasan data skim ikut dikirim.
+- Gambar item dikirim ke Claude atau Gemini untuk dinilai. Saat mengobrol, ringkasan data skim ikut dikirim.
 
 Detailnya di [SECURITY.md](SECURITY.md). Panduan mengubah kode ada di [CONTRIBUTING.md](CONTRIBUTING.md).
 Lisensi [MIT](LICENSE).
