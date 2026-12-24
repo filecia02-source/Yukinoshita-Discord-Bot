@@ -46,9 +46,25 @@ class D2DSkimTests(unittest.TestCase):
         self.assertEqual(yukinoshita.d2d_done_lines(42, {"mode": "", "tasks": []}),
                          ["Screening (2 item)", "Skim Image (1 item)"])
 
-    def test_other_users_and_full_revisi_untouched(self) -> None:
+    def test_other_users_untouched(self) -> None:
         self.assertEqual(yukinoshita.d2d_done_lines(7, {"mode": "", "tasks": []}), [])
-        self.assertEqual(yukinoshita.d2d_done_lines(42, {"mode": "full_revisi", "tasks": []}), [])
+
+    def test_skim_and_revisi_are_both_reported_in_any_mode(self) -> None:
+        self.store.set_photo_done(10, True, images=True)
+        self.store.set_photo_done(10, True)  # diupload dan difoto: tetap satu item
+        self.store.set_photo_done(11, True)
+        self.store.set_photo_done(12, True)
+        self.store.set_photo_done(12, False)  # dikembalikan ke daftar
+        lines = ["Screening (2 item)", "Skim Image (1 item)", "Audit DB (2 item)"]
+        for mode in ("", "full_skim", "full_revisi"):
+            self.assertEqual(yukinoshita.d2d_done_lines(42, {"mode": mode, "tasks": []}), lines)
+        audit = {"name": "Audit DB", "done": False, "detail": "", "skipped": False}
+        self.assertEqual(yukinoshita.d2d_done_lines(42, {"mode": "full_revisi", "tasks": [audit]}), lines)
+        typed = {**audit, "done": True, "detail": "106 item"}
+        self.assertEqual(yukinoshita.d2d_done_lines(42, {"mode": "full_revisi", "tasks": [typed]})[-1], "Audit DB (106 item)")
+        yukinoshita.mark_d2d_reported(42)
+        self.assertEqual(yukinoshita.d2d_done_lines(42, {"mode": "full_revisi", "tasks": [audit]}), [])
+        self.assertEqual(yukinoshita.d2d_done_lines(42, {"mode": "full_revisi", "tasks": [{**audit, "done": True}]}), ["Audit DB"])
 
     def test_asking_for_data_is_not_a_progress_report(self) -> None:
         with patch.object(yukinoshita, "apply_plan_commands") as apply:
@@ -68,14 +84,23 @@ class D2DSkimTests(unittest.TestCase):
         self.assertNotIn("/riset", context)
         self.assertIn(context, yukinoshita.build_system_prompt(user_id=42, include_private_context=False, work_context=context))
 
+    def test_work_talk_only_for_owner_and_db_image_members(self) -> None:
+        with patch.object(yukinoshita, "format_plan_display", return_value="PLAN"):
+            self.assertNotEqual(yukinoshita.work_context_for(42, "tagih sate ke sanshitsu"), "")
+            self.assertEqual(yukinoshita.work_context_for(7, "kpi hari ini"), "")
+            with patch.dict("os.environ", {"DB_IMAGE_USER_IDS": "7, 8"}):
+                self.assertNotEqual(yukinoshita.work_context_for(7, "kpi hari ini"), "")
+        self.assertIn("jangan sangkutkan ke orang lain", yukinoshita.build_system_prompt(user_id=42, include_private_context=False))
+        other = yukinoshita.build_system_prompt(user_id=9, include_private_context=False)
+        self.assertIn("jangan menyinggung KPI", other)
+
     def test_marks_after_report_go_to_next_report(self) -> None:
         yukinoshita.mark_d2d_reported(42)
         self.assertEqual(self.store.d2d_counts(), {"checked": 0, "revision": 0, "missed": 0})
         self.store.set_meta(skim.D2D_LAST_REPORT_KEY, "2000-01-01T00:00:00+07:00")
         self.assertEqual(self.store.d2d_counts(), {"checked": 1, "revision": 2, "missed": 0})
 
-    def test_full_revisi_day_does_not_carry_marks_to_tomorrow(self) -> None:
-        # Loop jam 19:00 memanggil mark_d2d_reported untuk hari Full Revisi walau tidak ada laporan.
+    def test_reported_marks_are_not_carried_to_tomorrow(self) -> None:
         yukinoshita.mark_d2d_reported(42)
         record = {"mode": "full_skim", "tasks": []}
         self.assertEqual(yukinoshita.d2d_done_lines(42, record), [])

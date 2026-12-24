@@ -18,7 +18,7 @@ let page = 0;
 let snapshot = ""; // isi riwayat terakhir, supaya halaman hanya digambar ulang kalau ada yang berubah
 let lastInput = 0;
 let refreshing = false;
-const picked = new Set(); // item yang dipilih untuk disetujui bersama
+const picked = new Set(); // item yang dipilih untuk dikerjakan bersama
 const dropped = new Map(); // itemId -> alasan yang kamu buang sebelum menyetujui
 const chosenReasons = new Map(); // itemId ragu -> alasan Revision yang kamu pilih sendiri
 // Nama alasan harus sama persis dengan jendela alasan di kyou.id.
@@ -32,6 +32,8 @@ const needsDecision = (i) => i.status === "ragu" && !i.mark && !i.siteMark;
 const needsReview = (i) => i.auto === "ditandai" && !i.autoReviewed;
 const automatic = (i) => ["antre", "ditandai", "gagal", "batal"].includes(i.auto) || (i.auto === "uji" && i.status === "checked");
 const busy = (i) => ["menunggu", "proses"].includes(jobs[i.itemId]?.status);
+// Kartu yang bisa dipilih: saran yang menunggu persetujuan, dan Checked otomatis yang belum kamu cek.
+const selectable = (i) => !busy(i) && (needsApproval(i) || needsReview(i));
 const reasonsFor = (i) => i.reasons.filter((r) => !dropped.get(i.itemId)?.has(r));
 const LABEL = { revision: "Revision", checked: "Checked", ragu: "Ragu" };
 
@@ -93,7 +95,7 @@ const TABS = [
     title: "Saran yang kamu tolak",
     text: "Tidak ditandai apa pun. Tekan Batalkan tolak kalau berubah pikiran.",
   },
-  { key: "semua", label: "Semua", match: () => true, title: "Semua item yang pernah dinilai", text: "Terbaru di atas." },
+  { key: "semua", label: "Semua", match: () => true, title: "Semua item yang pernah dinilai", text: "Yang belum kamu cek di depan, lalu yang terbaru." },
 ];
 const currentTab = () => TABS.find((t) => t.key === tab) || TABS[0];
 
@@ -141,7 +143,10 @@ async function review(chosen, ok) {
   try {
     for (let n = 0; n < chosen.length; n += SEND_LIMIT)
       await send("review", { body: { itemIds: chosen.slice(n, n + SEND_LIMIT).map((i) => i.itemId), ok } });
-    for (const i of chosen) i.autoReviewed = ok ? 1 : -1;
+    for (const i of chosen) {
+      i.autoReviewed = ok ? 1 : -1;
+      picked.delete(i.itemId);
+    }
     snapshot = "";
     render();
   } catch (error) {
@@ -264,15 +269,19 @@ function card(i) {
   image.alt = "";
   image.loading = "lazy";
   box.append(image, node("span", `chip ${i.status} verdict`, LABEL[i.status] || i.status));
-  if (needsApproval(i) && !busy(i)) {
+  if (selectable(i)) {
     const pick = node("input", "pick");
     pick.type = "checkbox";
-    pick.title = "Pilih untuk disetujui bersama";
     pick.checked = picked.has(i.itemId);
-    pick.addEventListener("change", () => {
-      pick.checked ? picked.add(i.itemId) : picked.delete(i.itemId);
+    const toggle = () => {
+      picked.has(i.itemId) ? picked.delete(i.itemId) : picked.add(i.itemId);
       render();
-    });
+    };
+    // Klik fotonya juga memilih, supaya tidak perlu membidik kotak kecil.
+    pick.title = image.title = "Klik untuk memilih, lalu pakai tombol di atas";
+    image.classList.add("pickable");
+    pick.addEventListener("change", toggle);
+    image.addEventListener("click", toggle);
     box.append(pick);
   }
 
@@ -358,23 +367,27 @@ function renderFilters() {
 }
 
 // Hanya yang dipilih DAN terlihat di saringan sekarang, supaya tidak ada yang ikut tanpa kelihatan.
-const chosenItems = () => visible.filter((i) => picked.has(i.itemId) && needsApproval(i) && !busy(i));
+const chosenItems = (match = needsApproval) => visible.filter((i) => picked.has(i.itemId) && match(i) && !busy(i));
+const shownItems = () => visible.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+// Yang kamu pilih, atau satu halaman penuh kalau belum memilih apa-apa.
+const toReview = () => {
+  const chosen = chosenItems(needsReview);
+  return chosen.length ? chosen : shownItems().filter(needsReview);
+};
 
 function render() {
   renderFilters();
   const query = search.value.trim().toLowerCase();
   const current = currentTab();
   visible = items.filter((i) => current.match(i) && passes(i) && (!query || `${i.itemId} ${i.name}`.toLowerCase().includes(query)));
-  if (tab === "otomatis") {
-    // Contoh acak dulu, lalu yang belum dicek.
-    const rank = (i) => (needsReview(i) ? (i.autoSample ? 0 : 1) : 2);
-    visible.sort((a, b) => rank(a) - rank(b));
-  }
+  // Di semua tab: yang belum kamu cek (contoh acak lebih dulu), yang menunggu keputusanmu, lalu yang sudah beres.
+  const rank = (i) => (needsReview(i) ? (i.autoSample ? 0 : 1) : needsApproval(i) || needsDecision(i) ? 2 : 3);
+  visible.sort((a, b) => rank(a) - rank(b));
   // Daftar foto: urut rak, supaya barangnya bisa diambil sekali jalan.
   if ($("fPhoto").value === PHOTO.bisa) visible.sort(compareShelf);
   const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   page = Math.min(page, pages - 1);
-  const shown = visible.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const shown = shownItems();
   renderTabs();
   $("infoTitle").textContent = current.title;
   const unread = items.filter(needsReview).length;
@@ -389,14 +402,16 @@ function render() {
   $("prev").disabled = page === 0;
   $("next").disabled = page >= pages - 1;
 
-  const selectable = shown.filter((i) => needsApproval(i) && !busy(i));
-  const approving = ["perlu", "otomatis"].includes(tab);
-  const reviewable = tab === "otomatis" ? shown.filter(needsReview) : [];
-  $("reviewPage").style.display = reviewable.length ? "" : "none";
-  $("reviewPage").textContent = `Semua di halaman ini sudah dicek (${reviewable.length})`;
-  $("pickAllWrap").style.display = approving ? "" : "none";
-  pickAll.checked = selectable.length > 0 && selectable.every((i) => picked.has(i.itemId));
+  const pickable = shown.filter(selectable);
   const chosen = chosenItems();
+  const approving = chosen.length > 0 || pickable.some(needsApproval);
+  const reviewable = toReview();
+  $("reviewPage").style.display = reviewable.length ? "" : "none";
+  $("reviewPage").textContent = chosenItems(needsReview).length
+    ? `Yang dipilih sudah dicek (${reviewable.length})`
+    : `Semua di halaman ini sudah dicek (${reviewable.length})`;
+  $("pickAllWrap").style.display = pickable.length ? "" : "none";
+  pickAll.checked = pickable.length > 0 && pickable.every((i) => picked.has(i.itemId));
   approveSelected.style.display = approving ? "" : "none";
   approveSelected.disabled = !chosen.length;
   approveSelected.textContent = `Setujui yang dipilih (${chosen.length})`;
@@ -481,12 +496,14 @@ $("next").addEventListener("click", () => {
   scrollTo({ top: 0 });
 });
 pickAll.addEventListener("change", () => {
-  const shown = visible.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).filter((i) => needsApproval(i) && !busy(i));
-  shown.forEach((i) => (pickAll.checked ? picked.add(i.itemId) : picked.delete(i.itemId)));
+  shownItems().filter(selectable).forEach((i) => (pickAll.checked ? picked.add(i.itemId) : picked.delete(i.itemId)));
   render();
 });
 approveSelected.addEventListener("click", () => approve(chosenItems()));
-$("reviewPage").addEventListener("click", () => review(visible.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).filter(needsReview), true));
+$("reviewPage").addEventListener("click", async () => {
+  await review(toReview(), true);
+  scrollTo({ top: 0 }); // yang belum dicek naik ke depan
+});
 rejectSelected.addEventListener("click", async () => {
   rejectSelected.disabled = true;
   for (const item of chosenItems()) await dismiss(item, true);

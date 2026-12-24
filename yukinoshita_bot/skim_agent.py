@@ -85,6 +85,12 @@ CATEGORY_URL_VALUES = {
     name: f"Merchandise - {name}"
     for name in ("Keychain", "Badge", "Plush", "Acrylic Stand", "Miscellaneous")
 }
+# Merch yang item PO-nya boleh dinilai. Aturannya cuma satu: gambar utama harus 1:1 (dicek kode, tanpa AI).
+PO_CATEGORIES = ("plush", "keychain", "badge", "acrylic stand", "miscellaneous")
+# Selisih lebar dan tinggi yang masih dianggap persegi.
+SQUARE_TOLERANCE_PX = 2
+# Gambar asli PO bisa PNG besar (9 MB lebih). Tidak dikirim ke AI, jadi batasnya longgar.
+FULL_IMAGE_BYTES = 30 * 1024 * 1024
 # Pilihan stok -> nilai ordertype di URL kyou.id ("" = semua).
 STOCK_FILTERS = {"ready": "ready", "po": "PO", "semua": ""}
 MERCH_RULES_FILE = "skim_rules_merch.md"
@@ -799,6 +805,105 @@ def decide_figure(
     return Verdict(status, tuple(reasons), "; ".join(notes))
 
 
+def po_allowed(category: str) -> bool:
+    """Kategori merch yang boleh di-skim di filter Pre Order."""
+    names = [name.lower() for name in parse_categories(category)]
+    return bool(names) and all(name in PO_CATEGORIES for name in names)
+
+
+def judged_as_po(item: SkimItem) -> bool:
+    return item.preorder and item.kind == "merch" and po_allowed(item.category)
+
+
+def image_size(data: Optional[bytes]) -> Optional[tuple[int, int]]:
+    if not data:
+        return None
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as source:
+            return source.size
+    except Exception:
+        return None
+
+
+def decide_po(size: Optional[tuple[int, int]], image_count: int = 2) -> Verdict:
+    """Item PO: barangnya belum ada, jadi yang dinilai gambar utama harus 1:1 dan gambarnya lebih dari satu.
+
+    Nama item dicek terpisah (with_name_issue), sama seperti kategori lain.
+    """
+    reasons, notes = [], []
+    if image_count <= 1:
+        reasons.append(ONLY_ONE)
+        notes.append("gambarnya cuma 1")
+    if size is None:
+        notes.append("gambar utama ukuran penuh gagal dibaca, cek sendiri")
+        return Verdict("revision" if reasons else "ragu", tuple(reasons), "PO, " + "; ".join(notes))
+    width, height = size
+    if abs(width - height) > SQUARE_TOLERANCE_PX:
+        reasons.insert(0, BAD_MAIN)
+        notes.insert(0, f"gambar utama {width}x{height}, bukan 1:1")
+    else:
+        notes.insert(0, f"gambar utama 1:1 ({width}x{height})")
+    if reasons:
+        return Verdict("revision", tuple(reasons), "PO, " + "; ".join(notes))
+    return Verdict("checked", (), "PO, " + "; ".join(notes), manual=True)
+
+
+PO_MODEL = "kode (PO 1:1)"
+
+
+def make_square(data: bytes) -> Optional[bytes]:
+    """Kanvas putih seukuran sisi terpanjang, gambar asli di tengah tanpa dipotong atau diperkecil (PNG).
+
+    None kalau gambarnya rusak atau sudah 1:1.
+    """
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as source:
+            image = source.convert("RGBA")
+    except Exception:
+        return None
+    width, height = image.size
+    if abs(width - height) <= SQUARE_TOLERANCE_PX:
+        return None
+    side = max(width, height)
+    canvas = Image.new("RGB", (side, side), "white")
+    canvas.paste(image, ((side - width) // 2, (side - height) // 2), image)
+    buffer = io.BytesIO()
+    canvas.save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def square_preview(data: bytes) -> str:
+    """JPEG kecil (base64) untuk ditampilkan di kartu."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as source:
+        image = source.convert("RGB")
+    image.thumbnail((320, 320))
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=85)
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
+async def read_full_image(url: str) -> Optional[bytes]:
+    """Gambar utama ukuran penuh. Thumbnail di kartu selalu dipotong persegi, jadi tidak dipakai."""
+    address = url.replace("/thumbnail/", "/", 1)
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+            async with session.get(address, allow_redirects=False) as response:
+                if response.status != 200:
+                    return None
+                data = await response.content.read(FULL_IMAGE_BYTES + 1)
+                while len(data) <= FULL_IMAGE_BYTES and not response.content.at_eof():
+                    data += await response.content.read(FULL_IMAGE_BYTES + 1 - len(data))
+    except (aiohttp.ClientError, asyncio.TimeoutError):
+        return None
+    return data if len(data) <= FULL_IMAGE_BYTES else None
+
+
 def has_black_bars(data: bytes) -> bool:
     """Deteksi pita hitam di atas-bawah atau kiri-kanan gambar (butuh Pillow)."""
     try:
@@ -1208,6 +1313,27 @@ class SkimStore:
             })
         return result
 
+    def square_list(self, folder: Path) -> list[dict]:
+        """Item PO yang gambar utamanya bukan 1:1, kecuali yang sudah kamu tandai Checked."""
+        with self._connect() as db:
+            rows = db.execute(
+                f"SELECT p.*, {auto_mark.OWNER_MARK} AS mark FROM predictions p {auto_mark.OWNER_JOINS}"
+                " WHERE p.model=? AND p.status='revision' AND p.reasons LIKE ? ORDER BY p.item_id DESC",
+                (PO_MODEL, f"%{BAD_MAIN}%"),
+            ).fetchall()
+        result = []
+        for r in rows:
+            if r["mark"] == "checked":
+                continue
+            made = sorted((folder / str(r["item_id"])).glob(f"{r['item_id']}-1x1*.png"))
+            result.append({
+                "itemId": r["item_id"], "name": r["name"], "url": r["url"], "imageUrl": r["image_url"],
+                "imageCount": r["image_count"], "category": r["category"], "reasons": json.loads(r["reasons"]),
+                "note": r["note"] or "", "by": "", "markedAt": "", "square": True, "stock": [], "photo": "",
+                "stale": False, "done": bool(made), "squarePath": str(made[-1]) if made else "",
+            })
+        return result
+
     def set_photo_done(self, item_id: int, done: bool, images: bool = False) -> None:
         table = "image_done" if images else "photo_done"
         with self._connect() as db:
@@ -1385,6 +1511,16 @@ class SkimStore:
         if missed <= 0:
             return {**counts, "missed": 0}
         return {**{s: counts[s] - local[s] + full[s] for s in full}, "missed": missed}
+
+    def d2d_revised(self) -> int:
+        """Item yang kamu tandai Sudah diupload atau Sudah difoto untuk laporan D2D. Satu item dihitung sekali."""
+        with self._connect() as db:
+            return db.execute(
+                "SELECT COUNT(*) FROM (SELECT MIN(at) AS at FROM"
+                " (SELECT item_id, at FROM image_done UNION ALL SELECT item_id, at FROM photo_done) GROUP BY item_id)"
+                " WHERE at > ? AND at <= ?",
+                self.d2d_window(),
+            ).fetchone()[0]
 
     def weekly_accuracy(self, since: str, until: str) -> dict[str, dict[str, int]]:
         """Keputusanmu atas saran dalam rentang waktu, per kategori. Ditolak = saran salah."""
@@ -2320,6 +2456,7 @@ class SkimAgent:
         app.router.add_post("/skim/queue", self._handle_queue)
         app.router.add_post("/skim/savePhoto", self._handle_save_photo)
         app.router.add_post("/skim/photoDone", self._handle_photo_done)
+        app.router.add_post("/skim/square", self._handle_square)
         app.router.add_post("/skim/locate", self._handle_locate)
         # Antrean dari sebelum bot mati tidak dilanjutkan diam-diam.
         self.auto_marks.cancel("bot dimulai ulang")
@@ -2384,8 +2521,8 @@ class SkimAgent:
                 compare = self.mode == "bayangan" and self.store.has_own_label(item.item_id)
                 if raw.get("marked") and not self.include_marked and not compare:
                     continue
-                if item.preorder and item.kind == "merch":
-                    # Merch PO belum ada barangnya untuk difoto, jadi tidak dinilai.
+                if item.preorder and item.kind == "merch" and not judged_as_po(item):
+                    # Merch PO belum ada barangnya untuk difoto. Hanya PO_CATEGORIES yang dinilai, dengan aturan 1:1.
                     continue
                 if self.accepted >= self.limit:
                     break
@@ -2551,7 +2688,8 @@ class SkimAgent:
         """Isi halaman Mode Revisi."""
         return web.json_response(
             {
-                "items": self.store.photo_list(), "reading": len(self._survey), "problem": self._survey_problem,
+                "items": self.store.photo_list() + self.store.square_list(photo_folder()),
+                "reading": len(self._survey), "problem": self._survey_problem,
                 "queue": self.store.queue_state(),
             }
         )
@@ -2577,6 +2715,31 @@ class SkimAgent:
         except OSError as error:
             return web.json_response({"problem": f"folder {folder} tidak bisa ditulis ({type(error).__name__})"})
         return web.json_response({"folder": str(saved.parent)})
+
+    async def _handle_square(self, request: web.Request) -> web.Response:
+        """Buat versi 1:1 gambar utama item PO (latar putih, tidak dipotong) di folder item."""
+        payload = await _read_json(request)
+        item_id = payload.get("itemId")
+        found = next((i for i in self.store.square_list(photo_folder()) if i["itemId"] == item_id), None)
+        if type(item_id) is not int or found is None:
+            return web.json_response({"error": "item tidak ada di daftar Bukan 1:1"}, status=400)
+        data = await read_full_image(found["imageUrl"])
+        size = image_size(data)
+        if size is None:
+            return web.json_response({"problem": "gambar utama ukuran penuh gagal diunduh"})
+        square = await asyncio.to_thread(make_square, data)
+        if square is None:
+            return web.json_response({"problem": f"gambarnya sudah 1:1 ({size[0]}x{size[1]}), mungkin sudah diganti"})
+        folder = photo_folder()
+        try:
+            saved = await asyncio.to_thread(save_photo, folder / str(item_id), f"{item_id}-1x1", square, ".png")
+        except OSError as error:
+            return web.json_response({"problem": f"folder {folder} tidak bisa ditulis ({type(error).__name__})"})
+        side = max(size)
+        return web.json_response({
+            "path": str(saved), "from": f"{size[0]}x{size[1]}", "to": f"{side}x{side}",
+            "preview": await asyncio.to_thread(square_preview, square),
+        })
 
     async def _handle_queue(self, request: web.Request) -> web.Response:
         """Antrean Revision yang baru dibaca dari Image Review."""
@@ -2767,6 +2930,19 @@ class SkimAgent:
 
     async def _judge_batch(self, batch: list[SkimItem]) -> None:
         self.message = "menilai"
+        preorders = [item for item in batch if judged_as_po(item)]
+        if preorders:
+            images = await asyncio.gather(*(read_full_image(item.image_url) for item in preorders))
+            for item, data in zip(preorders, images):
+                verdict = with_name_issue(decide_po(image_size(data), item.image_count), await self._name_issue(item))
+                self.store.save_prediction(item, verdict, None, PO_MODEL)
+            batch = [item for item in batch if not judged_as_po(item)]
+            if not batch:
+                self.judged += len(preorders)
+                if self.active:
+                    self.message = "menunggu kartu berikutnya"
+                return
+            self.judged += len(preorders)
         seen, model = await self._judge(batch)
         for item in batch:
             observation = seen.get(item.item_id)
@@ -2789,11 +2965,11 @@ def photo_folder() -> Path:
     return Path(os.getenv("YUKINOSHITA_PHOTO_DIR", "").strip() or PHOTO_FOLDER)
 
 
-def save_photo(folder: Path, stem: str, data: bytes) -> Path:
+def save_photo(folder: Path, stem: str, data: bytes, suffix: str = ".jpg") -> Path:
     """File lama tidak pernah ditimpa. Isi yang sama persis tidak disimpan dua kali."""
     folder.mkdir(parents=True, exist_ok=True)
     for number in itertools.count(1):
-        path = folder / (f"{stem}.jpg" if number == 1 else f"{stem} ({number}).jpg")
+        path = folder / (f"{stem}{suffix}" if number == 1 else f"{stem} ({number}){suffix}")
         try:
             with path.open("xb") as file:
                 file.write(data)
@@ -2833,4 +3009,4 @@ def skim_models() -> list[str]:
 
 def max_requests_per_day() -> int:
     raw = os.getenv("YUKINOSHITA_SKIM_MAX_REQUESTS", "").strip()
-    return int(raw) if raw.isdigit() else 150
+    return int(raw) if raw.isdigit() else 300

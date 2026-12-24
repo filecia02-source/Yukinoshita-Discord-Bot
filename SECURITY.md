@@ -12,7 +12,7 @@ Semuanya sudah ada di `.gitignore`. Jangan upload lewat web GitHub, karena cara 
 
 - Server skim hanya mendengar di `127.0.0.1` dan menolak permintaan tanpa token lokal extension.
 - Extension tidak pernah menandai Revision tanpa persetujuan. Checked otomatis bawaannya mati, hanya dinyalakan pemilik
-  bot per sesi, dibatasi 300 item per hari, dan berhenti setelah 3 kali gagal atau satu item dinyatakan salah.
+  bot per sesi, dibatasi 600 item per hari, dan berhenti setelah 3 kali gagal atau satu item dinyatakan salah.
 - Item yang sudah punya tanda selalu dilewati, dan persetujuan massal berhenti di kegagalan pertama. Password kyou.id tidak pernah disimpan; yang dipakai sesi login di Chrome.
 - Di situs toko figure, extension hanya mengambil alamat foto setelah tombol **Ambil foto dari halaman ini** ditekan,
   atau setelah kamu memilih **Kirim foto ini ke Yukinoshita** lewat klik kanan. Bot hanya

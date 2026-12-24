@@ -29,6 +29,8 @@ h1 { font-size: 20px; margin: 0; }
 
 .panel { margin: 12px 28px 28px; padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+/* Tombol massal tetap terlihat saat daftar kartunya digulir. */
+.toolbar.stick { position: sticky; top: 0; z-index: 2; margin: -16px -16px 0; padding: 16px 16px 12px; background: var(--panel); border-radius: 12px; }
 .toolbar input[type="search"] { width: 250px; max-width: 100%; padding: 9px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 .toolbar select { padding: 9px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; max-width: 190px; }
 .toolbar select.on { border-color: var(--orange); }
@@ -51,6 +53,7 @@ h1 { font-size: 20px; margin: 0; }
 .card { position: relative; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .card.picked { outline: 2px solid var(--orange); }
 .card .thumb { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; background: #fff; }
+.card .thumb.pickable { cursor: pointer; }
 .card .pick { position: absolute; top: 10px; left: 10px; width: 20px; height: 20px; accent-color: var(--orange); cursor: pointer; }
 .card .verdict { position: absolute; top: 10px; right: 10px; }
 .card .body { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 12px; flex: 1; }

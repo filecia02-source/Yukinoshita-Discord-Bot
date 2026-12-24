@@ -739,3 +739,166 @@ class SearchUrlTests(unittest.TestCase):
         raw["category"] = "Merchandise - Poster"
         self.assertIsNone(skim.parse_item(raw))
         self.assertEqual(skim.parse_item(raw, any_category=True).category, "Merchandise - Poster")
+
+
+class PreorderPlushTests(unittest.IsolatedAsyncioTestCase):
+    """Permintaan pemilik 24 Des: Plush PO dinilai, yang penting gambar utama 1:1."""
+
+    def test_square_rule(self) -> None:
+        self.assertEqual(skim.decide_po((720, 720)).status, "checked")
+        self.assertTrue(skim.decide_po((720, 720)).manual)
+        self.assertEqual(skim.decide_po((720, 722)).status, "checked")
+        wide = skim.decide_po((666, 1000))
+        self.assertEqual((wide.status, wide.reasons), ("revision", (skim.BAD_MAIN,)))
+        self.assertIn("666x1000", wide.note)
+        self.assertEqual(skim.decide_po(None).status, "ragu")
+        self.assertIsNone(skim.image_size(b"bukan gambar"))
+        single = skim.decide_po((720, 720), 1)
+        self.assertEqual((single.status, single.reasons), ("revision", (skim.ONLY_ONE,)))
+        both = skim.decide_po((600, 900), 1)
+        self.assertEqual(both.reasons, (skim.BAD_MAIN, skim.ONLY_ONE))
+        self.assertEqual(skim.decide_po(None, 1).status, "revision")
+
+    def test_only_plush_po_is_judged(self) -> None:
+        plush_po = skim.parse_item(card(category="Merchandise - Plush", stock="PO"))
+        plush_ready = skim.parse_item(card(category="Merchandise - Plush", stock="ready"))
+        keychain_po = skim.parse_item(card(category="Merchandise - Keychain", stock="PO"))
+        manga_po = skim.parse_item(card(category="Japanese Manga", stock="PO"))
+        self.assertTrue(skim.judged_as_po(plush_po))
+        self.assertFalse(skim.judged_as_po(plush_ready))
+        self.assertTrue(skim.judged_as_po(keychain_po))
+        self.assertFalse(skim.judged_as_po(manga_po))
+        self.assertTrue(skim.po_allowed("Plush"))
+        self.assertTrue(skim.po_allowed("Plush, Keychain"))
+        self.assertFalse(skim.po_allowed("Plush, Japanese Manga"))
+
+    async def test_po_batch_skips_ai(self) -> None:
+        from PIL import Image
+
+        def jpeg(size):
+            buffer = io.BytesIO()
+            Image.new("RGB", size).save(buffer, "JPEG")
+            return buffer.getvalue()
+
+        calls: list[list[int]] = []
+
+        async def judge(items):
+            calls.append([i.item_id for i in items])
+            return {}, "-"
+
+        sizes = {1: (720, 720), 2: (550, 1012)}
+
+        async def fake_read(url):
+            return jpeg(sizes[int(url.rsplit("/", 1)[1].split(".")[0])]) if "/thumbnail/" not in url else None
+
+        with tempfile.TemporaryDirectory() as folder:
+            store = skim.SkimStore(Path(folder) / "s.db")
+            agent = skim.SkimAgent(store, judge, "t" * 32)
+            agent.start_session(10, False, "saran", "Plush", "po")
+            items = [
+                skim.parse_item(card(i, category="Merchandise - Plush", stock="PO",
+                                     imageUrl=f"https://kyoucdn.id/thumbnail/items/{i}.jpg"))
+                for i in (1, 2)
+            ]
+            with patch.object(skim, "read_full_image", lambda url: fake_read(url.replace("/thumbnail/", "/", 1))):
+                await agent._judge_batch(items)
+            with store._connect() as db:
+                rows = dict(db.execute("SELECT item_id, status FROM predictions").fetchall())
+        self.assertEqual(calls, [])
+        self.assertEqual(rows, {1: "checked", 2: "revision"})
+        self.assertEqual(agent.judged, 2)
+
+
+class SquareImageTests(unittest.IsolatedAsyncioTestCase):
+    """Halaman Revisi: gambar PO yang bukan 1:1 dijadikan 1:1 dengan latar putih, tanpa dipotong."""
+
+    @staticmethod
+    def png(size, color=(200, 0, 0, 255)):
+        from PIL import Image
+
+        buffer = io.BytesIO()
+        Image.new("RGBA", size, color).save(buffer, "PNG")
+        return buffer.getvalue()
+
+    def open(self, data):
+        from PIL import Image
+
+        return Image.open(io.BytesIO(data))
+
+    def test_tall_and_wide_get_white_sides(self) -> None:
+        tall = self.open(skim.make_square(self.png((666, 1000))))
+        self.assertEqual(tall.size, (1000, 1000))
+        self.assertEqual(tall.getpixel((0, 500))[:3], (255, 255, 255))
+        self.assertEqual(tall.getpixel((500, 0))[:3], (200, 0, 0))
+        self.assertEqual(tall.getpixel((500, 999))[:3], (200, 0, 0))
+        wide = self.open(skim.make_square(self.png((1000, 600))))
+        self.assertEqual(wide.size, (1000, 1000))
+        self.assertEqual(wide.getpixel((500, 0))[:3], (255, 255, 255))
+        self.assertEqual(wide.getpixel((0, 500))[:3], (200, 0, 0))
+
+    def test_transparent_becomes_white_and_square_or_broken_is_skipped(self) -> None:
+        clear = self.open(skim.make_square(self.png((400, 600), (0, 0, 0, 0))))
+        self.assertEqual(clear.getpixel((200, 300))[:3], (255, 255, 255))
+        self.assertIsNone(skim.make_square(self.png((720, 720))))
+        self.assertIsNone(skim.make_square(b"rusak"))
+
+    async def test_square_list_and_saving(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            store = skim.SkimStore(Path(folder) / "s.db")
+            agent = skim.SkimAgent(store, None, "t" * 32)
+            item = skim.parse_item(card(7, category="Merchandise - Plush", stock="PO"))
+            store.save_prediction(item, skim.decide_po((550, 1012)), None, skim.PO_MODEL)
+            single = skim.parse_item(card(9, category="Merchandise - Plush", stock="PO", imageCount=1))
+            store.save_prediction(single, skim.decide_po((720, 720), 1), None, skim.PO_MODEL)
+            other = skim.parse_item(card(8, category="Merchandise - Plush"))
+            store.save_prediction(other, skim.Verdict("revision", (skim.BAD_MAIN,)), None, "haiku")
+            photos = Path(folder) / "foto"
+            self.assertEqual([i["itemId"] for i in store.square_list(photos)], [7])
+
+            async def fake_read(url):
+                return self.png((550, 1012))
+
+            class Request:
+                async def json(self):
+                    return {"itemId": 7}
+
+            with patch.dict("os.environ", {"YUKINOSHITA_PHOTO_DIR": str(photos)}), \
+                    patch.object(skim, "read_full_image", fake_read):
+                reply = await agent._handle_square(Request())
+            import json as _json
+
+            body = _json.loads(reply.text)
+            self.assertEqual((body["from"], body["to"]), ("550x1012", "1012x1012"))
+            self.assertTrue(Path(body["path"]).name.startswith("7-1x1"))
+            self.assertEqual(self.open(Path(body["path"]).read_bytes()).size, (1012, 1012))
+            listed = store.square_list(photos)[0]
+            self.assertTrue(listed["done"])
+
+
+class PreorderNameTests(unittest.IsolatedAsyncioTestCase):
+    async def test_po_uses_name_check(self) -> None:
+        from PIL import Image
+
+        buffer = io.BytesIO()
+        Image.new("RGB", (720, 720)).save(buffer, "JPEG")
+
+        async def judge(items):
+            raise AssertionError("PO tidak boleh memanggil AI penilai gambar")
+
+        async def fake_read(url):
+            return buffer.getvalue()
+
+        with tempfile.TemporaryDirectory() as folder:
+            store = skim.SkimStore(Path(folder) / "s.db")
+            agent = skim.SkimAgent(store, judge, "t" * 32)
+            agent.start_session(10, False, "saran", "Keychain", "po")
+            item = skim.parse_item(card(3, category="Merchandise - Keychain", stock="PO"))
+            done = asyncio.get_running_loop().create_future()
+            done.set_result({3: skim.item_names.NameIssue("Keychainn", "Keychain", True)})
+            agent._name_tasks[3] = done
+            with patch.object(skim, "read_full_image", fake_read):
+                await agent._judge_batch([item])
+            with store._connect() as db:
+                status, reasons = db.execute("SELECT status, reasons FROM predictions").fetchone()
+        self.assertEqual(status, "revision")
+        self.assertIn(skim.WRONG_NAME, reasons)

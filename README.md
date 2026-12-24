@@ -84,7 +84,7 @@ Aturan rincinya ada di [FITUR.md](FITUR.md#aturan-merch).
 
 ### Checked otomatis
 
-Item yang jelas sudah benar bisa langsung ditandai Checked, maksimal 300 per hari. Bawaannya mati, dan kategorinya harus
+Item yang jelas sudah benar bisa langsung ditandai Checked, maksimal 600 per hari. Bawaannya mati, dan kategorinya harus
 lulus [uji kering](#uji-kering) dulu. Revision selalu menunggu persetujuanmu.
 
 ```text

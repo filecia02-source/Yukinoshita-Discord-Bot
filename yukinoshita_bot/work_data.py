@@ -221,7 +221,7 @@ def build(store: SkimStore, prompt: str, now: datetime) -> str:
     window = store.d2d_counts()
     lines = [
         f"[DATA SKIM, diambil {now:%Y-%m-%d %H:%M} WIB]",
-        f"Sejak laporan D2D terakhir ({since[:16].replace('T', ' ')}): Screening {window['revision']}, Skim Image {window['checked']}."
+        f"Sejak laporan D2D terakhir ({since[:16].replace('T', ' ')}): Screening {window['revision']}, Skim Image {window['checked']}, Audit DB (revisi selesai) {store.d2d_revised()}."
         + (f" Termasuk {window['missed']} tanda hari ini dari Image Review yang tidak tercatat extension." if window["missed"] else ""),
         f"Total tersimpan: {len(marked)} item ditandai ({_counts(marked)}).",
         "Belum ditandai: {revision} saran Revision, {checked} saran Checked, {ragu} ragu.".format(

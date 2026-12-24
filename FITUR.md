@@ -12,7 +12,7 @@ Rincian aturan dan pilihan per 24 Desember 2026. Gambar dan cara pakainya ada di
 | `batas` | Jumlah item maksimal, bawaannya 100 |
 | `otomatis` | `Uji kering` atau `Checked` |
 | `termasuk_lama` | Nilai juga item yang sudah punya tanda |
-| `stok` | Untuk figure dan Nendoroid. Merch selalu Ready Stock |
+| `stok` | Figure dan Nendoroid bebas. Merch Ready Stock, atau Pre Order dengan aturan PO di bawah |
 | `mesin` | Claude Haiku (bawaan) atau Gemini |
 | `mode` | `Saran` (bawaan), `Bayangan` untuk menguji akurasi tanpa menampilkan saran, atau `Belajar kategori baru` untuk mencatat tanpa menilai |
 
@@ -49,6 +49,13 @@ Item yang perlu difoto dicek lokasinya:
 - Latar studio yang agak gelap di Keychain, Badge, Acrylic Stand, dan Miscellaneous disarankan Checked, tapi tetap menunggu
   persetujuan.
 - Manga memakai aturan yang sama, ditambah nomor jilid di sampul harus cocok dengan nama item.
+
+### Merch Pre Order
+
+Untuk Plush, Keychain, Badge, Acrylic Stand, dan Miscellaneous dengan `stok:Pre Order`. Barangnya belum ada, jadi gambar tidak
+dinilai AI. Kode hanya mengecek gambar utama ukuran penuh harus 1:1 (Bad Main Image), gambarnya lebih dari satu (Image only 1), dan
+nama item. Checked tetap menunggu persetujuan. Gambar yang bukan 1:1 bisa dijadikan 1:1 di tab Bukan 1:1 halaman Revisi: latar
+putih ditambah di sisi yang kurang tanpa ada yang dipotong, lalu PNG-nya diupload lewat Image Manager.
 
 ### Typo judul seri
 
@@ -110,7 +117,7 @@ tetap dipakai.
 | `/progress` | Persen target, jumlah item, pace, proyeksi, dan Arrival yang belum dipilah |
 | `/progress tampil:Riwayat` | Capaian hari sebelumnya |
 | Pengingat KPI | 10:00 sampai 19:00 di channel `work`, paling sering tiap 2 jam. Matikan dengan `/progress pengingat:Mati` |
-| Laporan D2D | Jam 19:00 WIB, atau lewat `/laporan`. Screening dari jumlah Revision, Skim Image dari jumlah Checked, Arrival diisi sendiri |
+| Laporan D2D | Jam 19:00 WIB, atau lewat `/laporan`. Screening dari jumlah Revision, Skim Image dari jumlah Checked, Audit DB dari item yang ditandai Sudah diupload atau Sudah difoto. Ketiganya masuk di mode Full Skim maupun Full Revisi. Arrival diisi sendiri |
 | Akurasi mingguan | Senin mulai 09:00 di channel `work` |
 | `/plan` | Plan kerja harian, Full Skim atau Full Revisi |
 

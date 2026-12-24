@@ -176,25 +176,39 @@ class OwnerOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await tree.interaction_check(stranger))
         stranger.response.send_message.assert_awaited_once()
 
-    async def test_mention_from_other_people_never_reaches_ai(self) -> None:
+    async def test_mention_from_other_people_is_answered_without_claude(self) -> None:
         client = yukinoshita.bot
         me = SimpleNamespace(id=999)
         message = SimpleNamespace(
+            id=1000,
             author=SimpleNamespace(id=456, bot=False, display_name="Orang", name="orang", global_name=None),
             guild=SimpleNamespace(id=1, members=[]),
-            channel=SimpleNamespace(id=2),
+            channel=SimpleNamespace(id=2, typing=lambda: _NoTyping()),
             mentions=[me],
             content="<@999> halo",
             reference=None,
+            attachments=[],
+            stickers=[],
+            embeds=[],
             reply=AsyncMock(),
         )
         with (
             patch.object(type(client), "user", me),
-            patch.object(yukinoshita, "generate_and_stream", new=AsyncMock()) as generate,
+            patch.object(yukinoshita, "generate_and_stream", new=AsyncMock(return_value="halo juga")) as generate,
+            patch.object(type(client), "append_history"),
         ):
             await client.on_message(message)
-        generate.assert_not_awaited()
-        self.assertEqual(message.reply.await_args.args[0], yukinoshita.OWNER_ONLY_MESSAGE)
+        generate.assert_awaited_once()
+        self.assertEqual(generate.await_args.kwargs["user_id"], 456)
+        self.assertFalse(message.reply.await_count and message.reply.await_args.args[0] == yukinoshita.OWNER_ONLY_MESSAGE)
+
+
+class _NoTyping:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
 
 
 if __name__ == "__main__":

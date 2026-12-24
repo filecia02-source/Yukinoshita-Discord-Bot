@@ -91,9 +91,13 @@
   const learning = () => state?.mode === "belajar";
   const stockFilter = () => new URLSearchParams(location.search).get("ordertype") || "semua";
   const ANY_STOCK = new Set(["prize figure", "scale figure", "mini figure", "nendoroid"]);
+  // Merch yang item PO-nya dinilai bot (cuma cek gambar utama 1:1). Samakan dengan PO_CATEGORIES di skim_agent.py.
+  const PO_OK = new Set(["plush", "keychain", "badge", "acrylic stand", "miscellaneous"]);
+  const names = () => category().split(",").map((n) => n.split(" - ").pop().trim().toLowerCase());
   const needsReady = () =>
     stockFilter() !== "ready" &&
-    category().split(",").some((n) => !ANY_STOCK.has(n.split(" - ").pop().trim().toLowerCase()));
+    !(stockFilter() === "PO" && names().every((n) => PO_OK.has(n))) &&
+    names().some((n) => !ANY_STOCK.has(n));
   // Nilai di URL bisa berawalan grup, misalnya "Merchandise - Keychain".
   const supported = () => {
     if (learning()) return category() !== "";

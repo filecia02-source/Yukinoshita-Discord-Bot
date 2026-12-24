@@ -663,11 +663,18 @@ def _is_primary_work_user(user_id: int) -> bool:
     return owner_id is not None and owner_id == user_id
 
 
+def db_image_user_ids() -> set[int]:
+    """Anggota tim DB Image selain pemilik bot, dari DB_IMAGE_USER_IDS di .env (ID dipisah koma)."""
+    return {int(part) for part in re.split(r"[,\s]+", os.getenv("DB_IMAGE_USER_IDS", "")) if part.isdigit()}
+
+
+def _is_db_image_user(user_id: int) -> bool:
+    return _is_primary_work_user(user_id) or user_id in db_image_user_ids()
+
+
 def _has_work_plan_access(user_id: int) -> bool:
-    if _is_primary_work_user(user_id):
-        return True
-    rec = get_user_plan_record(user_id, today_str())
-    return bool(rec.get("tasks") or rec.get("mode"))
+    # Urusan kerja hanya untuk pemilik bot dan anggota DB Image yang ditambahkan.
+    return _is_db_image_user(user_id)
 
 
 def _normalize_task_item(raw_task) -> dict:
@@ -821,12 +828,12 @@ def _resolve_report_name(user_id: int, fallback_name: str) -> str:
     return fallback_name
 
 
-# Nama tugas D2D -> status tanda di kyou.id. Namanya memang begitu: Screening = Revision.
-SKIM_D2D_TASKS = {"screening": "revision", "skim image": "checked"}
+# Nama tugas D2D -> hitungannya. Namanya memang begitu: Screening = Revision, Audit DB = item yang selesai direvisi.
+SKIM_D2D_TASKS = {"screening": "revision", "skim image": "checked", "audit db": "revised"}
 
 
 def skim_mark_counts(user_id: int) -> Optional[dict[str, int]]:
-    """Jumlah tanda skim pemilik sejak laporan D2D terakhir. None untuk user lain."""
+    """Jumlah skim dan revisi pemilik sejak laporan D2D terakhir. None untuk user lain."""
     if user_id != get_configured_owner_id() or not SKIM_DB_FILE.exists():
         return None
     try:
@@ -834,34 +841,32 @@ def skim_mark_counts(user_id: int) -> Optional[dict[str, int]]:
         counts = store.d2d_counts()
         if missed := counts.pop("missed"):
             print(f"[INFO] D2D memakai angka Image Review: {missed} tanda hari ini tidak tercatat extension.")
-        return counts
+        return {**counts, "revised": store.d2d_revised()}
     except Exception as error:
         print(f"[WARNING] Gagal menghitung tanda skim untuk D2D: {error}")
         return None
 
 
 def d2d_done_lines(user_id: int, record: dict) -> list[str]:
-    """Baris D2D dari plan. Screening dan Skim Image diisi otomatis dari tanda skim,
+    """Baris D2D dari plan. Screening, Skim Image, dan Audit DB diisi otomatis di mode apa pun,
     kecuali kamu sudah menulis jumlahnya sendiri."""
     counts = skim_mark_counts(user_id)
     tasks = record.get("tasks", [])
-    if counts and record.get("mode") != "full_revisi":
+    if counts:
         names = {t["name"].lower() for t in tasks}
-        # Hari tanpa plan: tetap laporkan hasil skim.
+        # Yang tidak ada di plan tetap dilaporkan.
         missing = [{"name": n, "done": False, "detail": "", "skipped": False}
-                   for n in ("Screening", "Skim Image") if n.lower() not in names]
+                   for n in ("Screening", "Skim Image", "Audit DB") if n.lower() not in names]
         tasks = missing + tasks
     lines = []
     for t in tasks:
         key = t["name"].lower()
         if key == "arrival (bila ada)" or t.get("skipped"):
             continue
-        status = SKIM_D2D_TASKS.get(key) if counts and record.get("mode") != "full_revisi" else None
-        if status and not (t.get("done") and t.get("detail")):
-            if counts[status]:
-                lines.append(f"{t['name']} ({counts[status]} item)")
-            continue
-        if t.get("done"):
+        count = counts.get(SKIM_D2D_TASKS.get(key), 0) if counts else 0
+        if count and not (t.get("done") and t.get("detail")):
+            lines.append(f"{t['name']} ({count} item)")
+        elif t.get("done"):
             lines.append(_format_d2d_line(t))
     return lines
 
@@ -2015,7 +2020,7 @@ def extract_file_attachments(
 
 def work_context_for(user_id: Optional[int], prompt_text: str) -> str:
     """Data kerja DB Image terbaru untuk obrolan. Khusus pemilik bot; kosong untuk orang lain."""
-    if user_id is None or not _is_primary_work_user(user_id):
+    if user_id is None or not _is_db_image_user(user_id):
         return ""
     client = globals().get("bot")
     agent = getattr(client, "skim", None)
@@ -2125,6 +2130,17 @@ def build_system_prompt(
 
     if work_context:
         sections.append(work_context)
+    if user_id is not None and _is_db_image_user(user_id):
+        sections.append(
+            "BATAS URUSAN KERJA: KPI, target, pace, skim, laporan, dan plan kerja hanya urusan pengguna yang sedang "
+            "berbicara. Boleh dibahas dengannya, tapi jangan sangkutkan ke orang lain yang disebut atau di-mention, "
+            "termasuk saat menyapa, menagih, atau menggoda mereka atas permintaannya."
+        )
+    elif user_id is not None:
+        sections.append(
+            "BATAS URUSAN KERJA: jangan menyinggung KPI, target, pace, skim, laporan, atau plan kerja siapa pun "
+            "dengan pengguna ini, walau ada pengingat KPI di obrolan channel."
+        )
 
     if link_context:
         sections.append(f"Isi tautan yang dibaca:\n{link_context}")
@@ -3413,15 +3429,12 @@ class YukinoshitaBot(discord.Client):
                     all_plans = load_json(PLANS_FILE, {})
                     owner_id = get_configured_owner_id()
                     if isinstance(all_plans, dict) and owner_id is not None:
-                        # Belum ada plan hari ini tapi ada tanda skim: laporan tetap dikirim.
+                        # Belum ada plan hari ini tapi ada skim atau revisi: laporan tetap dikirim.
                         owner_plan = (all_plans.get(str(owner_id)) or {}).get(date_key)
                         counts = skim_mark_counts(owner_id)
                         if not isinstance(owner_plan, dict) and counts and any(counts.values()):
                             save_user_plan_record(owner_id, {"mode": "full_skim", "tasks": [], "reported": False}, date_key)
                             all_plans = load_json(PLANS_FILE, {})
-                        elif isinstance(owner_plan, dict) and owner_plan.get("mode") == "full_revisi":
-                            # Hari Full Revisi: tanda skim hari ini tidak dilaporkan dan tidak dibawa ke besok.
-                            mark_d2d_reported(owner_id)
                     if isinstance(all_plans, dict):
                         for uid_str, user_plans in all_plans.items():
                             if not isinstance(user_plans, dict):
@@ -3983,16 +3996,7 @@ class YukinoshitaBot(discord.Client):
         if not (is_dm or is_mentioned or is_reply_to_bot):
             return
 
-        # Khusus pemilik bot. Bot rekan dan DM yang dibuka lewat /dm_mulai tetap
-        # dilayani, tetapi memakai Gemini.
-        if not (is_dm or is_peer_bot) and (owner_id is None or message.author.id != owner_id):
-            if is_mentioned or is_reply_to_bot:
-                await message.reply(
-                    OWNER_ONLY_MESSAGE,
-                    mention_author=False,
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-            return
+        # Orang lain di server tetap dibalas, tetapi memakai Gemini dan tanpa data kerja pemilik bot.
 
         if is_peer_bot:
             current_turns = _PEER_BOT_TURNS_BY_CHANNEL.get(message.channel.id, 0)
@@ -5544,7 +5548,7 @@ def start_group(
 @app_commands.describe(
     aksi="Mulai, stop, status, laporan akurasi, atau riwayat item",
     kategori="Yukinoshita membuka filter ini sendiri di jendela Chrome baru",
-    stok="Untuk figure dan Nendoroid. Merch selalu Ready Stock",
+    stok="Figure dan Nendoroid bebas. Merch Ready Stock, atau Pre Order (cuma dicek gambar utama 1:1)",
     batas="Jumlah item maksimal per sesi (default 100)",
     mode="Saran: tebakan terlihat. Bayangan: tebakan disembunyikan. Belajar: catat tandamu saja",
     mesin="AI yang menilai gambar (kosong: Claude Haiku)",
@@ -5621,9 +5625,11 @@ async def slash_skim(
             )
             return
         stock = (stok.value if stok else "") or (skim_agent.default_stock(category) if category else "")
-        if category and stock != "ready" and skim_agent.category_kind(category) == "merch":
+        po_ok = stock == "po" and skim_agent.po_allowed(category)
+        if category and stock != "ready" and skim_agent.category_kind(category) == "merch" and not po_ok:
             await interaction.response.send_message(
                 f"{category} hanya di-skim saat Ready Stock, karena barang PO belum bisa difoto fisik. "
+                "Pengecualian: Plush, Keychain, Badge, Acrylic Stand, dan Miscellaneous boleh `stok:Pre Order` (yang dinilai cuma gambar utama 1:1). "
                 "Kosongkan opsi `stok`, nanti otomatis Ready Stock.",
                 ephemeral=True,
             )

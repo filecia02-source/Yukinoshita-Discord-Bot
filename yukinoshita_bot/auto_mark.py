@@ -17,7 +17,7 @@ GROUPS = {
     "Prize + Scale Figure berurutan": CATEGORIES[4:],
     "Semua 6 kategori berurutan": CATEGORIES,
 }
-DAILY_LIMIT = 300
+DAILY_LIMIT = 600
 # Uji kering dianggap lulus kalau sebanyak ini berturut-turut cocok dengan tanda pemilik.
 PROOF_ITEMS = 25
 # Dan sebanyak ini item yang ditandai Revision, berturut-turut, tidak ada yang disarankan Checked.

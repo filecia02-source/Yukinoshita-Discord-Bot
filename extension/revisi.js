@@ -12,39 +12,47 @@ const TABS = [
   {
     key: "bisa",
     label: "Bisa difoto",
-    match: (i) => !i.done && i.photo === "bisa",
+    match: (i) => !i.square && !i.done && i.photo === "bisa",
     title: "Ada di SS, Omega, atau RPO BDE",
     text: "Urut rak. Setelah difoto, tekan Sudah difoto.",
   },
   {
     key: "mungkin",
     label: "Alpha",
-    match: (i) => !i.done && i.photo === "mungkin",
+    match: (i) => !i.square && !i.done && i.photo === "mungkin",
     title: "Ada di Alpha",
     text: "Belum tentu bisa difoto.",
   },
   {
     key: "tidak",
     label: "Toko lain",
-    match: (i) => !i.done && i.photo === "tidak",
+    match: (i) => !i.square && !i.done && i.photo === "tidak",
     title: "Hanya ada di Delta, Lambda, Beta, Sigma, atau Gamma",
     text: "Belum bisa difoto.",
   },
   {
     key: "belum",
     label: "Lokasi belum jelas",
-    match: (i) => !i.done && !i.photo,
+    match: (i) => !i.square && !i.done && !i.photo,
     title: "Lokasinya belum terbaca, atau stoknya habis",
     text: "Tekan Baca lokasi. Halaman itemnya dibuka satu per satu di jendela lain.",
   },
   {
     key: "selesai",
     label: "Sudah difoto",
-    match: (i) => i.done,
+    match: (i) => !i.square && i.done,
     title: "Tinggal upload",
     text: "Tekan Buka Image Manager untuk upload. Item hilang dari sini setelah gambarnya diganti di kyou.id dan daftarnya diperbarui.",
   },
+  {
+    key: "square",
+    label: "Bukan 1:1",
+    match: (i) => i.square,
+    title: "Item PO yang gambar utamanya bukan 1:1",
+    text: "Tekan Jadikan 1:1: latar putih ditambah di sisi yang kurang, tidak ada yang dipotong. File PNG-nya disimpan di folder foto, lalu upload lewat Image Manager. Item hilang dari sini setelah kamu tandai Checked.",
+  },
 ];
+const made = new Map(); // itemId -> hasil Jadikan 1:1 di sesi halaman ini
 
 function card(i) {
   const box = node("article", "card");
@@ -67,6 +75,7 @@ function card(i) {
   if (place) body.append(place);
   body.append(...markedLine(i));
   const bar = node("div", "actions");
+  if (i.square) return squareCard(i, box, image, body, bar);
   const done = node("button", `icon double ${i.done ? "reject" : "approve checked"}`, i.done ? "Kembalikan ke daftar" : "✓ Sudah difoto");
   done.type = "button";
   done.addEventListener("click", async () => {
@@ -90,6 +99,37 @@ function card(i) {
   body.append(bar);
   box.append(image, body);
   if (tab === "bisa") box.append(node("span", "corner", shelf(i).rack || "rak ?"));
+  return box;
+}
+
+function squareCard(i, box, image, body, bar) {
+  const result = made.get(i.itemId);
+  if (result?.preview) image.src = `data:image/jpeg;base64,${result.preview}`;
+  const info = node("div", "note", result?.text || (i.squarePath ? `Sudah dibuat: ${i.squarePath}` : i.note));
+  body.append(info);
+  const make = node("button", "icon double approve", i.done || result ? "Buat ulang 1:1" : "Jadikan 1:1");
+  make.type = "button";
+  make.addEventListener("click", async () => {
+    make.disabled = true;
+    info.textContent = "Membuat…";
+    try {
+      const reply = await send("square", { body: { itemId: i.itemId } });
+      made.set(i.itemId, reply.problem ? { text: reply.problem } : { text: `${reply.from} → ${reply.to}, disimpan di ${reply.path}`, preview: reply.preview });
+      snapshot = "";
+      await load();
+      render();
+    } catch (error) {
+      make.disabled = false;
+      info.textContent = `Gagal: ${error.message}`;
+    }
+  });
+  const upload = node("a", "icon double approve", "Buka Image Manager");
+  upload.href = managerUrl(i.itemId);
+  upload.target = "_blank";
+  upload.rel = "noreferrer";
+  bar.append(make, upload, iconLink(ICON.image, i.imageUrl.replace("/thumbnail/", "/"), "Lihat gambar penuh"), iconLink(ICON.open, i.url, "Buka halaman item"));
+  body.append(bar);
+  box.append(image, body);
   return box;
 }
 
