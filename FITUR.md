@@ -1,9 +1,9 @@
 # Fitur Yukinoshita
 
-Ringkasan semua fitur per 23 Desember 2026. Yukinoshita adalah bot Discord dan extension Chrome untuk pekerjaan DB Image
+Ringkasan semua fitur per 24 Desember 2026. Yukinoshita adalah bot Discord dan extension Chrome untuk pekerjaan DB Image
 di Kyou. Penjelasan lengkap dan gambar contohnya ada di [README.md](README.md).
 
-## 1. Auto Skim kyou.id
+## 1. Mode Screening
 
 Yukinoshita membuka halaman kategori di kyou.id, memeriksa gambar utama tiap item, lalu menyarankan **Checked** atau
 **Revision** beserta alasannya.
@@ -52,7 +52,7 @@ Yukinoshita membuka halaman kategori di kyou.id, memeriksa gambar utama tiap ite
 | Image only 1 | Item cuma punya satu gambar |
 | Wrong Item Name | Barang, nomor jilid, atau ejaan judul seri tidak cocok dengan nama item |
 
-## 2. Persetujuan dari halaman riwayat
+### Persetujuan dari halaman riwayat
 
 - Semua saran terkumpul di halaman riwayat extension. Isinya tab **Perlu disetujui**, **Ragu**, **Otomatis**, dan
   **Ditolak**.
@@ -63,29 +63,7 @@ Yukinoshita membuka halaman kategori di kyou.id, memeriksa gambar utama tiap ite
 - **Batalkan tolak:** saran yang sudah ditolak bisa dikembalikan.
 - **Revision tidak pernah ditandai tanpa persetujuanmu.**
 
-### Mode Revisi
-
-- Halaman terpisah berisi merch bertanda Revision yang perlu foto fisik, urut per rak.
-- Tab **Bisa difoto** (SS, Omega, RPO BDE), **Alpha**, **Toko lain**, **Lokasi belum jelas**, dan **Sudah difoto**.
-- **Baca lokasi** membaca stok item yang lokasinya belum tercatat, tanpa mengubah tandanya.
-- `/rak` di Discord untuk mengecek rak dan mencari barang dari HP.
-
-### Cari foto
-
-- Berisi semua item bertanda Revision yang gambarnya cuma satu: figure, merch, dan manga. Figure yang gambar utamanya perlu
-  diganti juga masuk.
-- Foto dicari lewat Google Lens, barcode, atau nama. Klik kanan foto di situs mana pun untuk mengirimnya ke item yang sedang
-  dibuka.
-- **Perbarui daftar** membaca antrean Revision di Image Review lewat jendela sendiri, hanya setelah tombolnya ditekan. Kalau
-  banyak item tidak terbaca, daftar lama dipertahankan.
-- Mencari foto figure di Otakumode, atau mengambilnya lewat tombol **Ambil foto dari halaman ini** di MyFigureCollection, Hpoi,
-  Entertainment Earth, BigBadToyStore, bilibili, dan situs resmi pabrik.
-- AI memilah foto zoom, depan, dan belakang, lalu memberi tanda kalau versinya terlihat beda.
-- Kolase tiga panel tersusun otomatis. Fotonya bisa diganti, digeser, dan diperbesar sebelum diunduh.
-- Garis pembatasnya bisa putih atau hitam, dan semua foto figure bisa diunduh sekaligus ke `C:/FOFIS/DB image/Yukinoshita`.
-- Upload ke kyou.id tetap dilakukan sendiri.
-
-## 3. Checked otomatis
+### Checked otomatis
 
 Bawaannya mati. Kalau dinyalakan, item ditandai Checked tanpa persetujuan hanya jika:
 
@@ -102,7 +80,44 @@ Pengamannya:
 - **Cek hasil:** hasilnya dicek di tab **Otomatis**. Satu item ditandai **Salah** langsung mematikan fitur ini.
 - **Kategori yang lulus (23 Des):** Keychain, Badge, Acrylic Stand, Miscellaneous, dan Prize Figure. Scale Figure belum.
 
-## 4. KPI dan laporan
+### Perintah `/skim`
+
+| Perintah | Fungsi |
+| --- | --- |
+| `/skim aksi:Mulai kategori:X` | Mulai skim. Opsinya `batas`, `otomatis`, `stok`, `mode`, `mesin`, dan `termasuk_lama` |
+| `/skim aksi:Status` | Perkembangan sesi, Checked otomatis, dan hasil uji kering |
+| `/skim aksi:Riwayat` | Buka hasil skim |
+| `/skim aksi:Laporan` | Akurasi dibanding tandamu |
+| `/skim aksi:Stop` | Hentikan sesi dan antrean Checked otomatis |
+
+## 2. Mode Revisi
+
+Untuk item yang sudah bertanda Revision, baik dari saran Yukinoshita maupun ditandai staf sendiri.
+
+- **Perbarui daftar** membaca antrean Revision di Image Review lewat jendela sendiri, hanya setelah tombolnya ditekan. Kalau
+  banyak item tidak terbaca, daftar lama dipertahankan.
+
+### Cari foto
+
+- Berisi item bertanda Revision yang gambarnya cuma satu (figure, merch, dan manga) atau gambar utamanya perlu diganti
+  (figure dan merch).
+- Foto dicari lewat Google Lens, barcode, atau nama. Klik kanan foto di situs mana pun untuk mengirimnya ke item yang sedang
+  dibuka.
+- Mencari foto figure di Otakumode, atau mengambilnya lewat tombol **Ambil foto dari halaman ini** di MyFigureCollection, Hpoi,
+  Entertainment Earth, BigBadToyStore, bilibili, dan situs resmi pabrik.
+- AI memilah foto zoom, depan, dan belakang, lalu memberi tanda kalau versinya terlihat beda.
+- Kolase tiga panel tersusun otomatis. Fotonya bisa diganti, digeser, dan diperbesar sebelum diunduh.
+- Garis pembatasnya bisa putih atau hitam, dan semua foto figure bisa diunduh sekaligus ke `C:/FOFIS/DB image/Yukinoshita`.
+- **Buka Image Manager** membuka halaman gambar item itu di team.kyou.id. Upload tetap dilakukan sendiri.
+
+### Foto fisik per rak
+
+- Dibuka dari tombol **Mode Revisi** di extension. Isinya item yang perlu foto fisik, urut per rak.
+- Tab **Bisa difoto** (SS, Omega, RPO BDE), **Alpha**, **Toko lain**, **Lokasi belum jelas**, dan **Sudah difoto**.
+- **Baca lokasi** membaca stok item yang lokasinya belum tercatat, tanpa mengubah tandanya.
+- `/rak` di Discord untuk mengecek rak dan mencari barang dari HP.
+
+## 3. KPI dan laporan
 
 - **`/progress`:** persen target, jumlah item, pace, dan proyeksi akhir hari, dibaca dari Image Review di team.kyou.id.
   `tampil:Riwayat` menampilkan capaian hari sebelumnya. Jumlah barang Arrival yang belum dipilah juga ikut ditampilkan.
@@ -114,7 +129,7 @@ Pengamannya:
 - **Akurasi mingguan:** tiap Senin mulai 09:00 di channel `work`.
 - **`/plan`:** atur dan lihat Plan Kerja harian (Full Skim atau Full Revisi).
 
-## 5. Obrolan dan asisten
+## 4. Obrolan dan asisten
 
 - **Tanya data skim:** mention `@Yukinoshita`, DM, atau `/tanya`. Contohnya: "kemarin aku nandain berapa?" atau
   "item 176920 kenapa direvisi". Angkanya dihitung kode, AI hanya menyusun kalimat. Data skim hanya dijawab untuk
@@ -136,17 +151,7 @@ Pengamannya:
 - **Lainnya:** `/model` (urutan model AI), `/status`, `/reset` (riwayat obrolan channel), `/bantuan`, dan
   `/matikan` (khusus owner).
 
-## 6. Perintah `/skim`
-
-| Perintah | Fungsi |
-| --- | --- |
-| `/skim aksi:Mulai kategori:X` | Mulai skim. Opsinya `batas`, `otomatis`, `stok`, `mode`, `mesin`, dan `termasuk_lama` |
-| `/skim aksi:Status` | Perkembangan sesi, Checked otomatis, dan hasil uji kering |
-| `/skim aksi:Riwayat` | Buka hasil skim |
-| `/skim aksi:Laporan` | Akurasi dibanding tandamu |
-| `/skim aksi:Stop` | Hentikan sesi dan antrean Checked otomatis |
-
-## 7. Keamanan dan biaya
+## 5. Keamanan dan biaya
 
 - Token dan data kerja hanya ada di PC: `.env`, `bot_config.json`, `data/`, dan `extension/config.local.json`. Semuanya
   dikecualikan dari Git.

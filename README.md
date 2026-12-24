@@ -2,7 +2,7 @@
 
 <h1 align="center">Yukinoshita</h1>
 
-<p align="center">Bot Discord dan extension Chrome untuk pekerjaan DB Image di Kyou:<br>skim gambar produk kyou.id, progress KPI, dan laporan D2D.</p>
+<p align="center">Bot Discord dan extension Chrome untuk pekerjaan DB Image di Kyou:<br>menilai gambar produk kyou.id, membantu revisinya, dan mencatat progresnya.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Tests-200%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 200 passing">
@@ -15,10 +15,8 @@
 </p>
 
 <p align="center">
-  <a href="#auto-skim">Auto Skim</a> •
-  <a href="#standar-per-kategori">Standar per kategori</a> •
-  <a href="#hasil-uji">Hasil uji</a> •
-  <a href="#perintah-skim">Perintah</a> •
+  <a href="#mode-screening"><b>Mode Screening</b></a> •
+  <a href="#mode-revisi"><b>Mode Revisi</b></a> •
   <a href="#fitur-discord">Fitur Discord</a> •
   <a href="#pemasangan">Pemasangan</a> •
   <a href="#keamanan-dan-privasi">Privasi</a>
@@ -26,15 +24,34 @@
 
 ---
 
-Yukinoshita membuka halaman kategori di kyou.id, memeriksa gambar utama tiap item, lalu menyarankan **Checked** atau
-**Revision** beserta alasannya. Staf memeriksa saran itu dan menyetujuinya dari satu halaman.
+Pekerjaan DB Image dibagi jadi dua mode:
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<h3 align="center"><a href="#mode-screening">Mode Screening</a></h3>
+<a href="#mode-screening"><img src="docs/2-riwayat.png" alt="Halaman riwayat: saran yang menunggu persetujuan"></a>
+<p>Mencari gambar yang bermasalah. Yukinoshita membuka kyou.id, menilai gambar utama tiap item, lalu menyarankan
+<b>Checked</b> atau <b>Revision</b>.</p>
+</td>
+<td width="50%" valign="top">
+<h3 align="center"><a href="#mode-revisi">Mode Revisi</a></h3>
+<a href="#mode-revisi"><img src="docs/15-cari-foto.png" alt="Halaman Cari foto: item yang gambarnya kurang"></a>
+<p>Membereskan item yang sudah ditandai Revision: <b>cari foto</b>, susun <b>kolase figure</b>, dan cek <b>rak</b> barang
+yang perlu difoto.</p>
+</td>
+</tr>
+</table>
+
+## Mode Screening
+
+Yukinoshita membuka halaman kategori di kyou.id dan memeriksa gambar utama tiap item. Staf menyetujui sarannya dari satu
+halaman.
 
 - **10 kategori:** Prize Figure, Scale Figure, Mini Figure, Nendoroid, Keychain, Badge, Acrylic Stand, Plush,
   Miscellaneous, dan Japanese Manga.
 - **Revision selalu menunggu persetujuan.** Checked juga, kecuali Checked otomatis dinyalakan.
 - **Jumlah Checked dan Revision** masuk ke laporan D2D jam 19:00.
-
-## Auto Skim
 
 ![Lima langkah Auto Skim dan daftar pengamannya](docs/3-cara-kerja.png)
 
@@ -59,66 +76,6 @@ Item ragu tidak diberi saran. Sebabnya ditulis di kartu, dan staf yang memilih C
 
 ![Tab Ragu dengan sebab keraguan di tiap kartu](docs/6-ragu.png)
 
-### Lokasi barang
-
-Merch yang perlu foto ulang hanya bisa difoto kalau barangnya ada di toko yang terjangkau. Yukinoshita membaca tabel stok di
-halaman item, lalu menulis toko, rak, dan jumlahnya di kartu riwayat.
-
-![Kartu riwayat dengan toko, rak, dan jumlah stok](docs/11-lokasi-barang.png)
-
-### Mode Revisi
-
-Halaman terpisah di extension, dibuka dari tombol **Mode Revisi** di halaman riwayat. Isinya item bertanda Revision dengan
-alasan Perlu Foto Fisik.
-
-![Daftar barang yang perlu difoto, urut per rak](docs/12-mode-revisi.png)
-
-- **Bisa difoto:** barang yang ada di SS, Omega, atau RPO BDE, diurutkan per rak supaya bisa diambil sekali jalan.
-- **Alpha, Toko lain, dan Lokasi belum jelas** dipisah di tab sendiri.
-- **Baca lokasi** membuka halaman item yang lokasinya belum terbaca atau sudah lebih dari 7 hari, hanya untuk membaca stoknya.
-- **Sudah difoto** hanya catatan di Yukinoshita. Tanda di kyou.id tidak berubah.
-- **Dari HP:** `/rak` di Discord menampilkan barang yang raknya sudah diisi, urut rak. Bisa dicari (`/rak cari:genshin`), disaring per toko
-  (`/rak toko:Omega`), dan ditandai sudah difoto sambil mengambil barangnya.
-
-### Cari foto
-
-Halaman untuk item bertanda Revision yang gambarnya cuma satu atau gambar utamanya perlu diganti.
-
-![Halaman Cari foto dengan daftar merch yang gambarnya cuma satu](docs/15-cari-foto.png)
-
-- **Figure** disusun jadi kolase tiga panel: zoom di kiri, depan di kanan atas, belakang di kanan bawah.
-- **Merch dan manga** cukup dicari, dicek, lalu diunduh. Situsnya menyesuaikan: MyFigureCollection, Hpoi, bilibili, dan
-  AmiAmi untuk merch, Amazon Jepang dan CDJapan untuk manga.
-- **Google Lens** dan **barcode** bisa dipakai untuk semuanya. Di situs mana pun, klik kanan fotonya, lalu pilih
-  **Kirim foto ini ke Yukinoshita**.
-- **Perbarui daftar** mengambil semua item Revision dari Image Review, termasuk yang tidak pernah di-skim Yukinoshita. Item
-  yang sudah dibenerin otomatis hilang. Tombol yang sama ada di Mode Revisi.
-
-Langkah untuk figure:
-
-![Halaman Cari foto dengan foto figure yang sudah dipilah dan disusun](docs/13-kolase-figure.png)
-
-1. **Cari foto.** Yukinoshita mencari di Otakumode. Kalau tidak ada, buka halaman produknya di MyFigureCollection, Hpoi,
-   Entertainment Earth, BigBadToyStore, bilibili, atau situs resmi pabriknya, lalu tekan **Ambil foto dari halaman ini**. Foto dari PC
-   juga bisa ditambahkan.
-   - **Google Lens** dibuka langsung dengan gambar utama item, tanpa perlu mengunggahnya.
-   - **Barcode (JAN)** dibaca dari halaman item di kyou.id, atau diketik sendiri, lalu dipakai mencari di MyFigureCollection,
-     Hpoi, dan Google.
-   - Di Otakumode, barcode dipakai untuk mencocokkan hasil pencarian. Kalau sama, fotonya langsung diambil.
-   - Foto dari halaman dengan barcode yang sama diberi tanda **Barcode cocok**.
-2. **Pilah.** AI mengenali foto zoom, depan, dan belakang, lalu membandingkan versinya dengan gambar di kyou.id. Foto yang
-   versinya terlihat beda tidak dipasang otomatis.
-3. **Atur.** Foto di tiap panel bisa diganti, digeser, dan diperbesar, dan garis pembatasnya bisa putih atau hitam. Setelah
-   lengkap, unduh dan upload sendiri ke kyou.id. **Unduh semua foto** menyimpan semua fotonya sekaligus.
-
-![Tombol Ambil foto dari halaman ini di halaman produk](docs/14-ambil-foto.png)
-
-Hasil unduhan masuk ke `C:/FOFIS/DB image/Yukinoshita`, satu folder per item ID. Tempatnya bisa diganti lewat
-`YUKINOSHITA_PHOTO_DIR` di `.env`. File lama tidak pernah ditimpa.
-
-Tidak ada foto buatan AI. Kalau ada sudut yang belum ketemu, kolasenya ditulis belum lengkap dan belum bisa diunduh. Foto
-milik penjual atau kolektor tidak dicari otomatis.
-
 ### Checked otomatis
 
 Bawaannya mati. Kalau dinyalakan, item ditandai Checked tanpa persetujuan hanya jika semua syarat ini terpenuhi:
@@ -140,7 +97,9 @@ Cara menyalakannya:
 Tersedia untuk Keychain, Badge, Acrylic Stand, Miscellaneous, Prize Figure, dan Scale Figure. Beberapa kategori bisa
 dijalankan sekaligus lewat `4 merch berurutan`, `Prize + Scale Figure berurutan`, atau `Semua 6 kategori berurutan`.
 
-#### Apa itu uji kering?
+<a id="apa-itu-uji-kering"></a>
+<details>
+<summary><b>Apa itu uji kering?</b></summary>
 
 Uji kering adalah latihan sebelum Yukinoshita boleh menandai sendiri. Item dinilai seperti biasa, tapi **tidak ada yang
 ditandai di kyou.id**. Item yang seharusnya ditandai otomatis hanya diberi label "akan otomatis" di riwayat, lalu
@@ -161,7 +120,9 @@ Satu kategori lulus kalau dua syarat ini terpenuhi:
 `termasuk_lama:True` ikut menilai item yang sudah punya tanda, jadi hasilnya langsung bisa dibandingkan. Tiap kategori
 diuji terpisah, dan yang belum lulus tidak bisa dinyalakan. Hasilnya ada di `/skim aksi:Status`.
 
-## Standar per kategori
+</details>
+
+### Standar per kategori
 
 AI hanya melaporkan isi gambar. Keputusannya dibuat kode berdasarkan aturan kategori. Untuk merch, kode juga mengukur
 warna latarnya. Kalau hasil keduanya bertentangan, item masuk ragu.
@@ -175,7 +136,7 @@ Checked, tapi selalu menunggu persetujuan.
 | **Image only 1** | Item cuma punya satu gambar, berlaku di semua kategori |
 | **Wrong Item Name** | Barang, nomor jilid, atau ejaan judul seri tidak cocok dengan nama item |
 
-### Figure dan Nendoroid
+#### Figure dan Nendoroid
 
 ![Contoh nyata kolase figure dan Nendoroid yang Checked, ragu, dan Revision](docs/4-standar-figure.jpg)
 
@@ -187,7 +148,7 @@ Checked, tapi selalu menunggu persetujuan.
   serong atau panelnya kurang jelas: **ragu**.
 - Dugaan barang tidak cocok dengan nama hanya jadi catatan, dan itemnya masuk ragu.
 
-### Merch
+#### Merch
 
 ![Contoh nyata Keychain, Badge, Acrylic Stand, Plush, dan Miscellaneous yang Checked, Revision, dan ragu](docs/4-standar-merch.jpg)
 
@@ -212,7 +173,7 @@ Checked, tapi selalu menunggu persetujuan.
 
 - Lokasi dan raknya tampil di kartu riwayat, misalnya `SS 1A-05 ×1`. Saringan **Bisa difoto** mengurutkannya per rak.
 
-### Japanese Manga
+#### Japanese Manga
 
 ![Contoh nyata manga yang Checked dan Revision, termasuk nomor jilid yang tidak cocok](docs/4-standar-manga.jpg)
 
@@ -220,9 +181,17 @@ Checked, tapi selalu menunggu persetujuan.
 - Typo judul seri dicek di semua kategori, misalnya "Jujutsu Kaizen" yang seharusnya "Jujutsu Kaisen". Ejaan yang
   sama-sama lazim, seperti Bungo dan Bungou, tidak dianggap typo.
 
-## Hasil uji
+### Hasil uji
 
-**Saran Checked, 23 Desember 2026.** [Uji kering](#apa-itu-uji-kering) dengan aturan versi sekarang, dibandingkan dengan tanda staf:
+Diuji 23 Desember 2026 dengan aturan versi sekarang, dibandingkan dengan tanda staf:
+
+- **Saran Checked cocok 280 dari 280.**
+- **Saran Revision cocok 87 dari 224**, jadi Revision tidak pernah otomatis.
+
+<details>
+<summary><b>Rincian per kategori</b></summary>
+
+**Saran Checked**, dari [uji kering](#apa-itu-uji-kering):
 
 | Kategori | Cocok | Uji kering |
 | --- | --- | --- |
@@ -240,6 +209,8 @@ Checked, tapi selalu menunggu persetujuan.
 tidak cocok, 128 adalah item yang sudah bertanda Checked di kyou.id, dan 61 di antara 137 itu dinilai masih memakai gambar
 resmi. Karena itu Revision tidak pernah otomatis. Tanda Revision lama di kyou.id belum terbaca saat uji ini, jadi hampir
 semua pembanding lamanya bertanda Checked.
+
+</details>
 
 <details>
 <summary><b>Uji sebelumnya, 21 sampai 22 Desember 2026</b></summary>
@@ -268,7 +239,7 @@ Dibandingkan dengan tanda staf, memakai Claude Haiku:
 
 </details>
 
-## Perintah skim
+### Perintah skim
 
 | Perintah | Fungsi |
 | --- | --- |
@@ -292,6 +263,81 @@ Opsi untuk `aksi:Mulai`:
 | `mode:Belajar kategori baru` | Mencatat gambar dan tanda yang sudah ada, tanpa menilai |
 
 Jangan minimize jendela Yukinoshita, karena Chrome memperlambat tab yang tidak terlihat.
+
+## Mode Revisi
+
+Untuk item yang sudah bertanda Revision di kyou.id, baik dari saran Yukinoshita maupun ditandai staf sendiri. Semuanya
+dibuka dari extension, dan `/rak` bisa dipakai dari HP.
+
+| Alasan Revision | Dikerjakan di |
+| --- | --- |
+| **Image only 1** | [Cari foto](#cari-foto) |
+| **Bad Main Image** | [Cari foto](#cari-foto), dan [Kolase figure](#kolase-figure) untuk figure |
+| **Perlu Foto Fisik** | [Foto fisik per rak](#foto-fisik-per-rak), atau `/rak` di HP |
+| **Wrong Item Name** | Belum ada halamannya, namanya dibenerin langsung di kyou.id |
+
+**Perbarui daftar** mengambil semua item Revision dari Image Review di `team.kyou.id`, termasuk yang tidak pernah di-skim
+Yukinoshita. Item yang sudah dibenerin otomatis hilang. Tombolnya ada di setiap halaman mode ini.
+
+### Cari foto
+
+Untuk item yang gambarnya cuma satu atau gambar utamanya perlu diganti, dipisah per figure, merch, dan manga.
+
+![Halaman Cari foto dengan daftar merch yang gambarnya cuma satu](docs/15-cari-foto.png)
+
+- **Figure** disusun jadi [kolase](#kolase-figure).
+- **Merch dan manga** cukup dicari, dicek, lalu diunduh. Situsnya menyesuaikan: MyFigureCollection, Hpoi, bilibili, dan
+  AmiAmi untuk merch, Amazon Jepang dan CDJapan untuk manga.
+- **Google Lens** dan **barcode** bisa dipakai untuk semuanya. Di situs mana pun, klik kanan fotonya, lalu pilih
+  **Kirim foto ini ke Yukinoshita**.
+- **Buka Image Manager** membuka halaman gambar item itu di `team.kyou.id`. Upload dan ganti gambar utama tetap oleh staf.
+
+Hasil unduhan masuk ke `C:/FOFIS/DB image/Yukinoshita`, satu folder per item ID. Tempatnya bisa diganti lewat
+`YUKINOSHITA_PHOTO_DIR` di `.env`. File lama tidak pernah ditimpa.
+
+### Kolase figure
+
+Tiga panel: zoom di kiri, depan di kanan atas, belakang di kanan bawah.
+
+![Halaman Cari foto dengan foto figure yang sudah dipilah dan disusun](docs/13-kolase-figure.png)
+
+1. **Cari foto.** Yukinoshita mencari di Otakumode. Kalau tidak ada, buka halaman produknya di MyFigureCollection, Hpoi,
+   Entertainment Earth, BigBadToyStore, bilibili, atau situs resmi pabriknya, lalu tekan **Ambil foto dari halaman ini**. Foto dari PC
+   juga bisa ditambahkan.
+   - **Google Lens** dibuka langsung dengan gambar utama item, tanpa perlu mengunggahnya.
+   - **Barcode (JAN)** dibaca dari halaman item di kyou.id, atau diketik sendiri, lalu dipakai mencari di MyFigureCollection,
+     Hpoi, dan Google.
+   - Di Otakumode, barcode dipakai untuk mencocokkan hasil pencarian. Kalau sama, fotonya langsung diambil.
+   - Foto dari halaman dengan barcode yang sama diberi tanda **Barcode cocok**.
+2. **Pilah.** AI mengenali foto zoom, depan, dan belakang, lalu membandingkan versinya dengan gambar di kyou.id. Foto yang
+   versinya terlihat beda tidak dipasang otomatis.
+3. **Atur.** Foto di tiap panel bisa diganti, digeser, dan diperbesar, dan garis pembatasnya bisa putih atau hitam. Setelah
+   lengkap, unduh dan upload sendiri ke kyou.id. **Unduh semua foto** menyimpan semua fotonya sekaligus.
+
+![Tombol Ambil foto dari halaman ini di halaman produk](docs/14-ambil-foto.png)
+
+Tidak ada foto buatan AI. Kalau ada sudut yang belum ketemu, kolasenya ditulis belum lengkap dan belum bisa diunduh. Foto
+milik penjual atau kolektor tidak dicari otomatis.
+
+### Foto fisik per rak
+
+Dibuka dari tombol **Mode Revisi** di extension. Isinya item dengan alasan Perlu Foto Fisik.
+
+![Daftar barang yang perlu difoto, urut per rak](docs/12-mode-revisi.png)
+
+- **Bisa difoto:** barang yang ada di SS, Omega, atau RPO BDE, diurutkan per rak supaya bisa diambil sekali jalan.
+- **Alpha, Toko lain, dan Lokasi belum jelas** dipisah di tab sendiri.
+- **Baca lokasi** membuka halaman item yang lokasinya belum terbaca atau sudah lebih dari 7 hari, hanya untuk membaca stoknya.
+- **Sudah difoto** hanya catatan di Yukinoshita. Tanda di kyou.id tidak berubah.
+- **Dari HP:** `/rak` di Discord menampilkan barang yang raknya sudah diisi, urut rak. Bisa dicari (`/rak cari:genshin`), disaring per toko
+  (`/rak toko:Omega`), dan ditandai sudah difoto sambil mengambil barangnya.
+
+#### Lokasi barang
+
+Merch yang perlu foto ulang hanya bisa difoto kalau barangnya ada di toko yang terjangkau. Yukinoshita membaca tabel stok di
+halaman item, lalu menulis toko, rak, dan jumlahnya di kartu riwayat.
+
+![Kartu riwayat dengan toko, rak, dan jumlah stok](docs/11-lokasi-barang.png)
 
 ## Fitur Discord
 
