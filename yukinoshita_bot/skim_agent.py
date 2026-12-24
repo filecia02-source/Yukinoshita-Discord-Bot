@@ -98,6 +98,27 @@ SITE_REASONS = {
     "front_image": "Bad Main Image", "physical_photo": "Perlu Foto Fisik", "image_count": "Image only 1",
     "item_name": "Wrong Item Name",
 }
+# Halaman Image Review tidak menyebut kategori. Untuk item yang belum pernah di-skim, jenisnya ditebak dari nama.
+# Dicek ke 1.472 item yang kategorinya diketahui: figure, merch, atau manga-nya benar di sekitar 99%.
+NAME_CATEGORIES = tuple(
+    (category, re.compile(pattern, re.IGNORECASE))
+    for category, pattern in (
+        ("Figure", r"\bpvc figure|\bfigure 1/|portrait of pirates|q posket|xstellar|vibration stars|finished model"),
+        ("Acrylic Stand", r"\bacrylic (stand|figure)"),
+        (
+            "Japanese Manga",
+            r"\bmanga\b|\bcomics\b|^(\[[^\]]*\] *)*(hakusensha|kodansha|shueisha|shogakukan|houbunsha|ichijinsha|square enix gangan)\b",
+        ),
+        ("Keychain", r"key ?chain|key ?ring|keyholder|lanyard|\bcharm\b|\bstrap\b|pendant"),
+        ("Badge", r"\bbadges?\b|brooch|\bpins?\b"),
+        ("Acrylic Stand", r"acrylic"),
+        ("Nendoroid", r"^(\[[^\]]*\] *)*nendoroid (?!plus|pouch|more)"),
+        ("Figure", r"\bfigure\b|figma|figuarts|figurine|statue|pop up parade|luminasta|noodle stopper|moderoid|model kit"),
+        ("Plush", r"plush|nuigurumi|\bdoll\b|mascot|fuwakororin|\bnui\b"),
+    )
+)
+QUEUE_KEY = "antrean"  # meta: { at, total, read }
+MIN_QUEUE_SHARE = 0.9  # lebih sedikit dari ini berarti halamannya salah terbaca, daftar lama dipertahankan
 STOCK_MAX_DAYS = 7  # lokasi yang lebih lama dari ini dibaca ulang
 RACK_RETRY_HOURS = 12  # rak yang belum terbaca dicoba lagi setelah ini
 SURVEY_LOG = "uji_stok.jsonl"
@@ -326,6 +347,17 @@ def category_kind(raw: str) -> Optional[str]:
     return kinds.pop() if len(kinds) == 1 and None not in kinds else None
 
 
+def guess_category(name: str) -> str:
+    return next((category for category, pattern in NAME_CATEGORIES if pattern.search(name)), "Miscellaneous")
+
+
+def photo_kind(category: str) -> str:
+    """Cara mengerjakan gambarnya: kolase (figure), atau cukup dicari (manga dan merch)."""
+    if category == "Figure" or category_kind(category) in ("figure", "mini"):
+        return "figure"
+    return "manga" if category.lower() == "japanese manga" else "merch"
+
+
 def is_supported_category(raw: str) -> bool:
     return category_kind(raw) is not None
 
@@ -361,6 +393,23 @@ def parse_item(raw: object, any_category: bool = False) -> Optional[SkimItem]:
         raw.get("preorder") is True
         or (category_kind(category) == "merch" and raw.get("stock", "ready") != "ready"),
     )
+
+
+def parse_queue_item(raw: object) -> Optional[dict]:
+    """Satu item dari antrean Revision di Image Review."""
+    card = parse_item({**raw, "category": "-"}, any_category=True) if isinstance(raw, dict) else None
+    if card is None or not isinstance(raw.get("reasons"), list):
+        return None
+    names = {name.lower(): name for name in SITE_REASONS.values()}
+    marked = re.fullmatch(r"(\d{4}-\d\d-\d\d) (\d\d:\d\d)", str(raw.get("markedAt")))
+    return {
+        "item_id": card.item_id, "name": card.name, "url": card.url,
+        "image_url": card.image_url.replace("kyoucdn.id/items/", "kyoucdn.id/thumbnail/items/"),
+        "image_count": card.image_count,
+        "reasons": json.dumps([names[str(r).lower()] for r in raw["reasons"] if str(r).lower() in names]),
+        "note": str(raw.get("note") or "")[:300], "by": str(raw.get("by") or "")[:100],
+        "marked_at": f"{marked[1]}T{marked[2]}:00+07:00" if marked else "",
+    }
 
 
 def decide(
@@ -967,6 +1016,12 @@ class SkimStore:
                     item_id INTEGER PRIMARY KEY, rows TEXT NOT NULL, complete INTEGER NOT NULL, at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS photo_done (item_id INTEGER PRIMARY KEY, at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS image_done (item_id INTEGER PRIMARY KEY, at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS revision_queue (
+                    item_id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, image_url TEXT NOT NULL,
+                    image_count INTEGER NOT NULL, reasons TEXT NOT NULL, note TEXT NOT NULL, by TEXT NOT NULL,
+                    marked_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS manual_checks (item_id INTEGER PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS requests (
                     id INTEGER PRIMARY KEY, day TEXT NOT NULL, model TEXT NOT NULL,
@@ -1047,14 +1102,57 @@ class SkimStore:
                 (item_id, json.dumps(stock.rows), int(stock.complete), _now()),
             )
 
-    def _revision_rows(self) -> list[tuple[sqlite3.Row, list[str]]]:
-        """Item yang tandanya sekarang Revision, dengan alasannya."""
+    def save_queue(self, items: list[dict], total: int, at: str) -> None:
+        """Ganti seluruh antrean dengan yang baru dibaca. Item yang sudah dibenerin di kyou.id otomatis hilang."""
+        with self._connect() as db:
+            db.execute("DELETE FROM revision_queue")
+            db.executemany(
+                "INSERT OR REPLACE INTO revision_queue VALUES"
+                " (:item_id, :name, :url, :image_url, :image_count, :reasons, :note, :by, :marked_at)", items,
+            )
+        self.set_meta(QUEUE_KEY, json.dumps({"at": at, "total": total, "read": len(items)}))
+
+    def queue_state(self) -> dict:
+        """Kapan antrean Image Review terakhir dibaca. Kosong kalau belum pernah."""
+        return json.loads(self.get_meta(QUEUE_KEY) or "{}")
+
+    def _revision_rows(self) -> list[tuple[dict, list[str]]]:
+        """Semua item yang tandanya sekarang Revision, dengan alasannya.
+
+        Sumbernya antrean Image Review, ditambah tanda yang kamu pasang sesudah antreannya dibaca.
+        """
+        read_at = self.queue_state().get("at", "")
+        with self._connect() as db:
+            queue = db.execute(
+                "SELECT q.*, p.category, p.note AS skim_note, l.status AS label, l.reasons AS label_reasons, l.created_at AS label_at,"
+                " k.rows AS stock, k.complete, k.at AS stock_at, f.at AS done_at, g.at AS image_done_at FROM revision_queue q"
+                " LEFT JOIN predictions p USING (item_id) LEFT JOIN labels l USING (item_id) LEFT JOIN stocks k USING (item_id)"
+                " LEFT JOIN photo_done f USING (item_id) LEFT JOIN image_done g USING (item_id)"
+            ).fetchall()
+        found = {}
+        for r in map(dict, queue):
+            reasons = json.loads(r["reasons"])
+            if (r["label_at"] or "") > read_at:
+                if r["label"] != "revision":
+                    continue
+                reasons = [SITE_REASONS.get(c, c) for c in json.loads(r["label_reasons"])]
+                r["marked_at"] = r["label_at"]
+            r["category"] = r["category"] or guess_category(r["name"])
+            r["note"] = r["note"] or r["skim_note"] or ""
+            found[r["item_id"]] = (r, reasons)
+        for r, reasons in self._own_revisions():
+            if r["item_id"] not in found and (not read_at or r["marked_at"] > read_at):
+                found[r["item_id"]] = ({**dict(r), "by": ""}, reasons)
+        return [found[item_id] for item_id in sorted(found, reverse=True)]
+
+    def _own_revisions(self) -> list[tuple[sqlite3.Row, list[str]]]:
+        """Item yang pernah di-skim dan tandanya Revision menurut catatan Yukinoshita."""
         with self._connect() as db:
             rows = db.execute(
                 "SELECT p.*, l.status AS label, l.reasons AS label_reasons, COALESCE(l.created_at, s.at) AS marked_at,"
-                " k.rows AS stock, k.complete, k.at AS stock_at, f.at AS done_at"
+                " k.rows AS stock, k.complete, k.at AS stock_at, f.at AS done_at, g.at AS image_done_at"
                 f" FROM predictions p {auto_mark.OWNER_JOINS} LEFT JOIN stocks k USING (item_id)"
-                f" LEFT JOIN photo_done f USING (item_id) WHERE {auto_mark.OWNER_MARK}='revision'"
+                f" LEFT JOIN photo_done f USING (item_id) LEFT JOIN image_done g USING (item_id) WHERE {auto_mark.OWNER_MARK}='revision'"
                 " ORDER BY p.item_id DESC"
             ).fetchall()
         # Alasan yang benar-benar kamu pilih. Saran hanya dipakai kalau tandanya terbaca tanpa kode alasan.
@@ -1064,32 +1162,45 @@ class SkimStore:
         ]
 
     @staticmethod
-    def _revision_item(r: sqlite3.Row, reasons: list[str]) -> dict:
+    def _revision_item(r: dict, reasons: list[str], done_at: Optional[str]) -> dict:
         return {
             "itemId": r["item_id"], "name": r["name"], "url": r["url"], "imageUrl": r["image_url"],
             "imageCount": r["image_count"], "category": r["category"], "reasons": reasons,
+            "note": r["note"] or "", "by": r["by"], "markedAt": r["marked_at"],
             # Ditandai Revision lagi setelah selesai = perlu dikerjakan lagi.
-            "done": bool(r["done_at"]) and r["done_at"] >= (r["marked_at"] or ""),
+            "done": bool(done_at) and done_at >= (r["marked_at"] or ""),
         }
 
+    def image_list(self) -> list[dict]:
+        """Isi halaman Cari foto: gambarnya cuma satu, atau gambar utamanya perlu diganti.
+
+        Merch dan manga yang masih harus difoto fisik ada di Mode Revisi, kecuali gambarnya juga cuma satu.
+        """
+        result = []
+        for r, reasons in self._revision_rows():
+            kind, photo = photo_kind(r["category"]), NEEDS_PHOTO in reasons
+            if ONLY_ONE not in reasons and (BAD_MAIN not in reasons or photo and kind != "figure"):
+                continue
+            # Dulu figure memakai catatan selesai yang sama dengan foto fisik.
+            done_at = r["image_done_at"] or (r["done_at"] if kind == "figure" and not photo else None)
+            result.append(self._revision_item(r, reasons, done_at) | {
+                "kind": kind, "stock": [{"source": s, "qty": q, "rack": k} for s, q, k in json.loads(r["stock"] or "[]")],
+            })
+        return result
+
     def figure_list(self) -> list[dict]:
-        """Figure bertanda Revision yang gambarnya kurang atau kolasenya perlu diganti."""
-        return [
-            self._revision_item(r, reasons) | {"note": r["note"] or ""}
-            for r, reasons in self._revision_rows()
-            if category_kind(r["category"]) in ("figure", "mini") and {ONLY_ONE, BAD_MAIN} & set(reasons)
-        ]
+        return [i for i in self.image_list() if i["kind"] == "figure"]
 
     def photo_list(self) -> list[dict]:
-        """Merch bertanda Revision dengan alasan Perlu Foto Fisik, lengkap dengan lokasi barangnya."""
+        """Item bertanda Revision dengan alasan Perlu Foto Fisik, lengkap dengan lokasi barangnya."""
         now, result = datetime.now(WIB), []
         for r, reasons in self._revision_rows():
-            if NEEDS_PHOTO not in reasons or category_kind(r["category"]) != "merch":
+            if NEEDS_PHOTO not in reasons:
                 continue
             stock = Stock(tuple(map(tuple, json.loads(r["stock"] or "[]"))), bool(r["complete"]))
             age = now - datetime.fromisoformat(r["stock_at"]) if r["stock_at"] else None
             rackless = stock.photo == "bisa" and not any(rack for s, q, rack in stock.rows if s in PHOTO_SOURCES and q > 0)
-            result.append(self._revision_item(r, reasons) | {
+            result.append(self._revision_item(r, reasons, r["done_at"]) | {
                 "stock": [{"source": s, "qty": q, "rack": k} for s, q, k in stock.rows], "photo": stock.photo,
                 "stockAt": r["stock_at"],
                 "stale": age is None or not stock.photo or age > timedelta(days=STOCK_MAX_DAYS)
@@ -1097,12 +1208,13 @@ class SkimStore:
             })
         return result
 
-    def set_photo_done(self, item_id: int, done: bool) -> None:
+    def set_photo_done(self, item_id: int, done: bool, images: bool = False) -> None:
+        table = "image_done" if images else "photo_done"
         with self._connect() as db:
             if done:
-                db.execute("INSERT OR REPLACE INTO photo_done VALUES (?,?)", (item_id, _now()))
+                db.execute(f"INSERT OR REPLACE INTO {table} VALUES (?,?)", (item_id, _now()))
             else:
-                db.execute("DELETE FROM photo_done WHERE item_id=?", (item_id,))
+                db.execute(f"DELETE FROM {table} WHERE item_id=?", (item_id,))
 
     def survey_items(self) -> tuple[list[SkimItem], list[SkimItem]]:
         """Saran Perlu Foto Fisik yang ternyata kamu tandai Checked atau tolak, dan pembanding yang kamu setujui."""
@@ -2205,6 +2317,7 @@ class SkimAgent:
         app.router.add_get("/skim/figures", self._handle_figures)
         app.router.add_post("/skim/sortPhotos", self._handle_sort_photos)
         app.router.add_post("/skim/shop", self._handle_shop)
+        app.router.add_post("/skim/queue", self._handle_queue)
         app.router.add_post("/skim/savePhoto", self._handle_save_photo)
         app.router.add_post("/skim/photoDone", self._handle_photo_done)
         app.router.add_post("/skim/locate", self._handle_locate)
@@ -2437,12 +2550,15 @@ class SkimAgent:
     async def _handle_revisi(self, request: web.Request) -> web.Response:
         """Isi halaman Mode Revisi."""
         return web.json_response(
-            {"items": self.store.photo_list(), "reading": len(self._survey), "problem": self._survey_problem}
+            {
+                "items": self.store.photo_list(), "reading": len(self._survey), "problem": self._survey_problem,
+                "queue": self.store.queue_state(),
+            }
         )
 
     async def _handle_figures(self, request: web.Request) -> web.Response:
-        """Isi halaman Kolase figure."""
-        return web.json_response({"items": self.store.figure_list()})
+        """Isi halaman Cari foto."""
+        return web.json_response({"items": self.store.image_list(), "queue": self.store.queue_state()})
 
     async def _handle_save_photo(self, request: web.Request) -> web.Response:
         """Simpan kolase ("kolase") atau satu foto (nomornya) ke folder item."""
@@ -2462,13 +2578,27 @@ class SkimAgent:
             return web.json_response({"problem": f"folder {folder} tidak bisa ditulis ({type(error).__name__})"})
         return web.json_response({"folder": str(saved.parent)})
 
+    async def _handle_queue(self, request: web.Request) -> web.Response:
+        """Antrean Revision yang baru dibaca dari Image Review."""
+        payload = await _read_json(request)
+        raw, total, age = payload.get("items"), payload.get("total"), payload.get("ageSeconds", 0)
+        if not isinstance(raw, list) or type(total) is not int or type(age) not in (int, float) or not 0 <= age < 3600:
+            return web.json_response({"error": "antrean tidak valid"}, status=400)
+        items = {i["item_id"]: i for i in map(parse_queue_item, raw[:5000]) if i}
+        if len(items) < total * MIN_QUEUE_SHARE:
+            return web.json_response({"error": f"baru {len(items)} dari {total} item yang terbaca"}, status=422)
+        # Dihitung sejak mulai membaca, supaya tanda yang kamu pasang selama itu tidak hilang.
+        at = (datetime.now(WIB) - timedelta(seconds=age)).isoformat(timespec="seconds")
+        self.store.save_queue(list(items.values()), total, at)
+        return web.json_response(self.store.queue_state())
+
     async def _handle_shop(self, request: web.Request) -> web.Response:
         """Pencarian produk (words) atau foto satu produk (path) di Otakumode."""
         payload = await _read_json(request)
         words, path = payload.get("words"), payload.get("path")
         try:
             if isinstance(path, str):
-                return web.json_response({"photos": await self._shop.photos(path)})
+                return web.json_response(await self._shop.product(path))
             if isinstance(words, str) and 0 < len(words.strip()) <= 200:
                 return web.json_response({"products": await self._shop.search(words.strip())})
         except figure_shop.ShopError as error:
@@ -2492,7 +2622,7 @@ class SkimAgent:
         item_id = payload.get("itemId")
         if type(item_id) is not int or type(payload.get("done")) is not bool:
             return web.json_response({"error": "itemId tidak valid"}, status=400)
-        self.store.set_photo_done(item_id, payload["done"])
+        self.store.set_photo_done(item_id, payload["done"], payload.get("images") is True)
         return web.json_response(self._state())
 
     async def _handle_locate(self, request: web.Request) -> web.Response:

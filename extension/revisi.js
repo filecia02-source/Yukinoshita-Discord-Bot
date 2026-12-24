@@ -1,6 +1,7 @@
 // Mode Revisi: daftar merch yang perlu difoto, urut toko lalu rak.
 const REFRESH_MS = 3000;
 let items = [];
+let queue = null; // kapan antrean Image Review terakhir dibaca
 let shown = [];
 let reading = 0; // halaman item yang masih akan dibaca lokasinya
 let problem = "";
@@ -41,7 +42,7 @@ const TABS = [
     label: "Sudah difoto",
     match: (i) => i.done,
     title: "Sudah kamu tandai selesai difoto",
-    text: "Hanya catatan di Yukinoshita. Item muncul lagi kalau ditandai Revision lagi, dan hilang setelah tandanya terbaca Checked.",
+    text: "Hanya catatan di Yukinoshita. Setelah gambarnya diganti di kyou.id, itemnya hilang dari sini waktu daftarnya diperbarui.",
   },
 ];
 
@@ -64,6 +65,7 @@ function card(i) {
   body.append(name, meta, reasons);
   const place = stockLine(i);
   if (place) body.append(place);
+  body.append(...markedLine(i));
   const bar = node("div", "actions");
   const done = node("button", `icon double approve ${i.done ? "" : "checked"}`.trim(), i.done ? "Kembalikan ke daftar" : "✓ Sudah difoto");
   done.type = "button";
@@ -135,6 +137,7 @@ function render() {
     }),
   );
   if (!parts.length) $("list").append(node("p", "empty", "Tidak ada item di sini."));
+  renderQueue(queue);
 }
 
 async function load() {
@@ -146,7 +149,7 @@ async function load() {
     live.textContent = fresh.problem ? `Membaca lokasi ${fresh.problem}` : "● Diperbarui otomatis";
     if (text === snapshot) return;
     snapshot = text;
-    ({ items, reading, problem } = fresh);
+    ({ items, reading, problem, queue } = fresh);
     render();
   } catch (error) {
     live.className = "live off";
@@ -170,6 +173,7 @@ $("copy").addEventListener("click", async () => {
   await navigator.clipboard.writeText(groups().flatMap(([, group]) => group.map((i) => i.itemId)).join("\n"));
   $("count").textContent = `${shown.length} item ID disalin`;
 });
+chrome.storage.onChanged.addListener((changes) => changes.bacaAntrean && renderQueue(queue));
 render();
 load();
 setInterval(() => document.hidden || load(), REFRESH_MS);

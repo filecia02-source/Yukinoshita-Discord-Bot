@@ -1,23 +1,34 @@
-// Kolase figure: mencari foto, memilahnya, dan menyusun tiga panel. Upload ke kyou.id tetap kamu sendiri.
+// Cari foto: figure disusun jadi kolase tiga panel, barang lain cukup dipilih dan diunduh. Upload ke kyou.id tetap kamu sendiri.
 const SHOP = "https://otakumode.com";
 const SORT_LIMIT = 12; // sama dengan MAX_COLLAGE_PHOTOS di bot
 const SORT_SIDE = 640;
+const CODE_WAIT_MS = 45000;
+const SMALL_SIDE = 500;
 const VIEW_NAMES = { depan: "Depan", samping: "Samping", serong_belakang: "Serong belakang", belakang: "Belakang", zoom: "Zoom", kolase: "Kolase", lain: "Lain", ragu: "Belum jelas" };
+const isFigure = (i) => i.kind === "figure";
+const onlyOne = (i) => i.reasons.includes("Image only 1");
 const TABS = [
-  { key: "satu", label: "Gambar cuma satu", match: (i) => !i.done && i.reasons.includes("Image only 1"), text: "Item ini perlu gambar tambahan dan kolase." },
-  { key: "kolase", label: "Gambar utama perlu diganti", match: (i) => !i.done && !i.reasons.includes("Image only 1"), text: "Foto yang dibutuhkan kadang sudah ada di halaman kyou.id. Buka halaman itemnya dari dalam menu, lalu ambil fotonya dari sana." },
-  { key: "selesai", label: "Selesai", match: (i) => i.done, text: "Hanya catatan di Yukinoshita. Item muncul lagi kalau ditandai Revision lagi." },
+  { key: "satu", label: "Figure: gambar cuma satu", match: (i) => !i.done && isFigure(i) && onlyOne(i), text: "Item ini perlu gambar tambahan dan kolase." },
+  { key: "merch", label: "Merch: gambar cuma satu", match: (i) => !i.done && i.kind === "merch" && onlyOne(i), text: "Cari gambar tambahannya, lalu upload sendiri. Kalau alasannya juga Perlu Foto Fisik, gambar dari situs lain tidak menggantikan foto fisiknya." },
+  { key: "manga", label: "Manga: gambar cuma satu", match: (i) => !i.done && i.kind === "manga" && onlyOne(i), text: "Cari gambar tambahannya, lalu upload sendiri. Pastikan nomor jilidnya sama." },
+  { key: "kolase", label: "Figure: gambar utama perlu diganti", match: (i) => !i.done && isFigure(i) && !onlyOne(i), text: "Foto yang dibutuhkan kadang sudah ada di halaman kyou.id. Buka halaman itemnya dari dalam menu, lalu ambil fotonya dari sana." },
+  { key: "utama", label: "Merch: gambar utama perlu diganti", match: (i) => !i.done && !isFigure(i) && !onlyOne(i), text: "Cek dulu gambar lain di halaman itemnya. Kalau foto yang benar sudah ada, cukup jadikan gambar utama lewat Image Manager. Yang juga Perlu Foto Fisik ada di Mode Revisi." },
+  { key: "selesai", label: "Selesai", match: (i) => i.done, text: "Hanya catatan di Yukinoshita. Setelah gambarnya diganti di kyou.id, itemnya hilang dari sini waktu daftarnya diperbarui." },
 ];
 let items = [];
+let queue = null; // kapan antrean Image Review terakhir dibaca
 let tab = "satu";
 let item = null; // yang sedang dikerjakan
 let photos = []; // { url, page, title }
 let work = { seen: {}, panels: [null, null, null] }; // seen: hasil pemilahan per foto; panels: { url, z, cx, cy }
 let selected = 0;
+let barcode = "";
+let looking = ""; // alamat foto yang sedang dicek (bukan figure)
 let sorting = false;
 const bitmaps = new Map(); // url -> Promise<ImageBitmap>
 const photoKey = (id) => `foto:${id}`;
 const workKey = (id) => `susun:${id}`;
+const codeKey = (id) => `barcode:${id}`;
 const hostOf = (url) => (url.startsWith("https:") ? new URL(url).hostname : "");
 
 // ---- daftar ----
@@ -36,10 +47,11 @@ function card(i) {
   const reasons = node("div", "reasons");
   reasons.append(...i.reasons.map((r) => node("span", "chip reason", r)));
   const bar = node("div", "actions");
-  const open = node("a", "icon double approve", "Buat kolase");
+  const open = node("a", "icon double approve", isFigure(i) ? "Buat kolase" : "Cari foto");
   open.href = `#${i.itemId}`;
   bar.append(open);
-  body.append(name, meta, reasons, ...(i.note ? [node("p", "note", i.note)] : []), bar);
+  const place = stockLine(i);
+  body.append(name, meta, reasons, ...(place ? [place] : []), ...(i.note ? [node("p", "note", i.note)] : []), ...markedLine(i), bar);
   box.append(image, body);
   return box;
 }
@@ -60,12 +72,13 @@ function renderList() {
     }),
   );
   const query = $("search").value.trim().toLowerCase();
-  const shown = items.filter((i) => current.match(i) && `${i.itemId} ${i.name}`.toLowerCase().includes(query));
+  const shown = items.filter((i) => current.match(i) && `${i.itemId} ${i.name} ${i.category}`.toLowerCase().includes(query));
   $("infoTitle").textContent = current.label;
   $("infoText").textContent = current.text;
   $("count").textContent = `${shown.length} item`;
   $("list").replaceChildren(...shown.map(card));
   if (!shown.length) $("list").append(node("p", "empty", "Tidak ada item di sini."));
+  renderQueue(queue);
 }
 
 // ---- foto ----
@@ -95,6 +108,10 @@ async function usePhoto(index, url) {
 }
 
 async function choose(url) {
+  if (!isFigure(item)) {
+    looking = url;
+    return renderWork();
+  }
   const id = item.itemId;
   try {
     await usePhoto(selected, url);
@@ -119,10 +136,11 @@ function photoCard(p) {
   image.alt = p.title || "Calon foto";
   pick.append(image);
   pick.addEventListener("click", () => choose(p.url));
-  const used = work.panels.flatMap((panel, n) => (panel?.url === p.url ? [PANELS[n].label] : []));
+  const used = isFigure(item) ? work.panels.flatMap((panel, n) => (panel?.url === p.url ? [PANELS[n].label] : [])) : p.url === looking ? ["Dicek"] : [];
   if (used.length) box.classList.add("used");
   const line = node("div", "meta");
   if (seen) line.append(node("span", "chip cat", VIEW_NAMES[seen.view] || seen.view));
+  if (p.exact) line.append(node("span", "chip checked", "Barcode cocok"));
   if (seen?.version === "beda") line.append(node("span", "chip revision", "Versi beda?"));
   if (used.length) line.append(node("span", "chip checked", used.join(", ")));
   const foot = node("div", "meta");
@@ -219,7 +237,7 @@ async function measureHeads() {
 
 // replace = tombolnya kamu tekan sendiri, jadi susunan lama boleh diganti.
 async function arrange(replace = false) {
-  if (sorting || !item) return;
+  if (sorting || !item || !isFigure(item)) return;
   const id = item.itemId;
   sorting = true;
   $("arrange").disabled = true;
@@ -294,10 +312,21 @@ const missing = () => PANELS.filter((_, n) => !work.panels[n]).map((p) => p.need
 
 async function renderWork() {
   if (!item) return;
-  $("panelName").textContent = PANELS[selected].label;
+  const figure = isFigure(item);
+  if (!photos.some((p) => p.url === looking)) looking = photos[0]?.url || "";
+  $("collageSide").hidden = !figure;
+  $("previewSide").hidden = figure || !looking;
+  $("photoTitle").textContent = figure ? `2. Pilih foto untuk panel ${PANELS[selected].label}` : "2. Foto yang ketemu";
   $("photos").replaceChildren(...photos.map(photoCard));
-  $("photoStatus").textContent = photos.length ? `${photos.length} foto. Klik foto untuk memasangnya di panel ${PANELS[selected].label}.` : "Belum ada foto. Cari dulu di sebelah kiri.";
-  $("arrange").hidden = $("saveAll").hidden = !photos.length;
+  $("photoStatus").textContent = photos.length
+    ? `${photos.length} foto. ${figure ? `Klik foto untuk memasangnya di panel ${PANELS[selected].label}.` : "Klik foto untuk melihatnya lebih besar."}`
+    : "Belum ada foto. Cari dulu di sebelah kiri.";
+  $("saveAll").hidden = !photos.length;
+  $("arrange").hidden = !figure || !photos.length;
+  $("manager").href = `https://team.kyou.id/items/${item.itemId}/images`;
+  $("done").textContent = item.done ? "Kembalikan ke daftar" : "✓ Sudah diupload";
+  await askAccess();
+  if (!figure) return showPreview();
   const chosen = work.panels[selected];
   $("zoom").disabled = !chosen;
   $("zoom").value = chosen?.z || 1;
@@ -312,15 +341,31 @@ async function renderWork() {
         ? "Lengkap. Cek sekali lagi versinya sebelum diupload."
         : "Lengkap, tapi versinya belum bisa dipastikan. Bandingkan dulu dengan nama itemnya.";
   $("download").disabled = lacking.length > 0;
-  $("done").textContent = item.done ? "Kembalikan ke daftar" : "✓ Sudah diupload";
-  // Situs yang belum pernah dipakai perlu izin sekali, lewat klik.
+  await draw();
+}
+
+function showPreview() {
+  const image = $("preview");
+  if (image.src !== looking) {
+    $("previewInfo").textContent = "";
+    image.src = looking;
+  }
+  image.onerror = () => ($("previewInfo").textContent = "Foto ini tidak bisa ditampilkan. Pilih foto lain.");
+  image.onload = () => {
+    const small = Math.min(image.naturalWidth, image.naturalHeight) < SMALL_SIDE;
+    $("previewInfo").textContent = `${image.naturalWidth} × ${image.naturalHeight} piksel.${small ? " Fotonya kecil, buka situs aslinya untuk versi yang lebih besar." : ""}`;
+  };
+  if (image.complete && image.naturalWidth) image.onload();
+}
+
+// Situs yang belum pernah dipakai perlu izin sekali, lewat klik.
+async function askAccess() {
   const blocked = [...new Set((await Promise.all(photos.map(async (p) => ((await allowed(p.url)) ? "" : hostOf(p.url))))).filter(Boolean))];
   $("allow").hidden = !blocked.length;
   $("allow").textContent = `Izinkan membaca foto dari ${blocked.join(", ")}`;
   $("allow").onclick = async () => {
-    if (await chrome.permissions.request({ origins: blocked.map((h) => `https://${h}/*`) })) await arrange();
+    if (await chrome.permissions.request({ origins: blocked.map((h) => `https://${h}/*`) })) await renderWork().then(() => arrange());
   };
-  await draw();
 }
 
 const canvas = $("canvas");
@@ -388,6 +433,14 @@ $("download").addEventListener("click", async () => {
   }
   await draw();
 });
+$("previewSave").addEventListener("click", async () => {
+  const chosen = photos.find((p) => p.url === looking);
+  $("previewInfo").textContent = "Menyimpan...";
+  await savePhoto(chosen).then(
+    (folder) => ($("previewInfo").textContent = `Foto tersimpan di ${folder}`),
+    (error) => ($("previewInfo").textContent = `Gagal menyimpan: ${error.message}`),
+  );
+});
 $("saveAll").addEventListener("click", async () => {
   const id = item.itemId;
   $("saveAll").disabled = true;
@@ -439,8 +492,100 @@ $("files").addEventListener("change", async () => {
   await arrange();
 });
 
+// ---- barcode ----
+const linkButtons = (links) =>
+  links.map(([label, href]) => {
+    const a = node("a", "btn small", label);
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noreferrer";
+    return a;
+  });
+const activate = () =>
+  chrome.storage.local.set({ kolaseAktif: { itemId: item.itemId, name: item.name, imageUrl: item.imageUrl, imageCount: item.imageCount, barcode, at: Date.now() } });
+function showBarcode() {
+  $("code").value = barcode;
+  $("codeRead").hidden = Boolean(barcode);
+  $("codeLinks").replaceChildren(...linkButtons(barcode ? barcodeLinks(barcode, item.kind) : []));
+  $("codeStatus").textContent = barcode ? "Cari pakai barcode, biasanya langsung ketemu produknya:" : "Barcode belum ada. Bisa diketik sendiri.";
+}
+
+let codeTab = null; // { id, timer } halaman item yang dibuka di belakang untuk membaca barcodenya
+function closeCodeTab() {
+  if (!codeTab) return;
+  clearTimeout(codeTab.timer);
+  chrome.tabs.remove(codeTab.id).catch(() => {});
+  codeTab = null;
+}
+async function readBarcode() {
+  closeCodeTab();
+  const id = item.itemId;
+  if (!item.url.startsWith("https://kyou.id/items/")) return;
+  $("codeStatus").textContent = "Membaca barcode dari halaman kyou.id...";
+  const tab = await chrome.tabs.create({ url: item.url, active: false });
+  if (item?.itemId !== id) return void chrome.tabs.remove(tab.id).catch(() => {});
+  codeTab = {
+    id: tab.id,
+    timer: setTimeout(() => {
+      closeCodeTab();
+      $("codeStatus").textContent = "Barcode tidak terbaca di halaman kyou.id. Ketik sendiri, atau cari pakai nama.";
+    }, CODE_WAIT_MS),
+  };
+}
+async function useBarcode(code) {
+  closeCodeTab();
+  barcode = code;
+  showBarcode();
+  await activate();
+  await checkProducts();
+}
+addEventListener("pagehide", closeCodeTab);
+$("codeRead").addEventListener("click", () => readBarcode().catch(() => showBarcode()));
+$("codeForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const code = $("code").value.replace(/[\s-]/g, "");
+  if (code && !kyouBarcode.valid(code)) return void ($("codeStatus").textContent = "Angka barcodenya tidak pas. Cek lagi.");
+  if (code === barcode) return;
+  if (code) return void (await chrome.storage.local.set({ [codeKey(item.itemId)]: code })); // dipakai lewat onChanged
+  await chrome.storage.local.remove(codeKey(item.itemId));
+  await useBarcode("");
+});
+
 // ---- Otakumode ----
+// Pencariannya tidak mengenal barcode, tapi halaman produknya mencantumkannya.
+const CHECK_LIMIT = 3;
+let shown = []; // { product, button } hasil pencarian yang sedang tampil
+const productPages = new Map(); // path -> Promise<{ photos, barcodes }>
+function productPage(path) {
+  if (!productPages.has(path)) {
+    const loading = askBot("shop", { path }).then((reply) => (reply.problem ? Promise.reject(new Error(reply.problem)) : reply));
+    loading.catch(() => productPages.delete(path));
+    productPages.set(path, loading);
+  }
+  return productPages.get(path);
+}
+const isExact = (page) => (page.barcodes || []).some((code) => kyouBarcode.same(code, barcode));
+async function checkProducts() {
+  const [id, code, list] = [item?.itemId, barcode, shown];
+  if (!code || !list.length) return;
+  $("shopStatus").textContent = "Mencocokkan barcode...";
+  let different = 0;
+  for (const { product, button } of list.slice(0, CHECK_LIMIT)) {
+    const page = await productPage(product.path).catch(() => null);
+    if (item?.itemId !== id || barcode !== code || shown !== list) return;
+    if (page && isExact(page)) {
+      button.append(node("span", "chip checked", "Barcode cocok"));
+      if (!photos.length) return takeProduct(product); // sudah pasti produk yang sama
+      return void ($("shopStatus").textContent = "Ada produk dengan barcode yang sama:");
+    }
+    if (page?.barcodes?.length) different++;
+  }
+  $("shopStatus").textContent = different
+    ? "Barcodenya tidak ada yang sama. Bisa versi lain atau cetak ulang, jadi bandingkan dulu:"
+    : "Pilih produk yang versinya sama:";
+}
 async function searchShop(words) {
+  shown = [];
   $("shopResults").replaceChildren();
   $("shopStatus").textContent = "Mencari...";
   const id = item.itemId;
@@ -450,8 +595,7 @@ async function searchShop(words) {
     const found = rankProducts(item.name, reply.products);
     if (item?.itemId !== id) return;
     $("shopStatus").textContent = found.length ? "Pilih produk yang versinya sama:" : "Tidak ada di Otakumode. Coba kata lain, atau pakai situs di bawah.";
-    $("shopResults").replaceChildren(
-      ...found.slice(0, 6).map((p) => {
+    shown = found.slice(0, 6).map((p) => {
         const button = node("button", "result");
         button.type = "button";
         const image = node("img");
@@ -462,9 +606,10 @@ async function searchShop(words) {
         if (line) text.append(" ", node("span", "chip revision", `Bukan ${line}?`));
         button.append(image, text);
         button.addEventListener("click", () => takeProduct(p));
-        return button;
-      }),
-    );
+        return { product: p, button };
+      });
+    $("shopResults").replaceChildren(...shown.map((s) => s.button));
+    await checkProducts();
   } catch (error) {
     if (item?.itemId === id) $("shopStatus").textContent = `Gagal mencari: ${error.message}`;
   }
@@ -475,13 +620,12 @@ async function takeProduct(product) {
   $("shopStatus").textContent = `Mengambil foto ${product.title}...`;
   try {
     const page = `${SHOP}${product.path}`;
-    const reply = await askBot("shop", { path: product.path });
-    if (reply.problem) throw new Error(reply.problem);
+    const reply = await productPage(product.path);
     const urls = reply.photos;
     if (item?.itemId !== id) return;
     if (!urls.length) throw new Error("tidak ada foto di halaman produknya");
-    await addPhotos(urls.map((url) => ({ url, page, title: product.title })));
-    $("shopStatus").textContent = `${urls.length} foto diambil dari ${product.title}.`;
+    await addPhotos(urls.map((url) => ({ url, page, title: product.title, ...(isExact(reply) ? { exact: true } : {}) })));
+    $("shopStatus").textContent = `${urls.length} foto diambil dari ${product.title}.${isExact(reply) ? " Barcode cocok." : ""}`;
     await arrange();
   } catch (error) {
     if (item?.itemId === id) $("shopStatus").textContent = `Gagal mengambil foto: ${error.message}`;
@@ -495,36 +639,37 @@ $("shopForm").addEventListener("submit", (event) => {
 
 // ---- buka dan tutup satu item ----
 async function openItem(id) {
+  closeCodeTab();
+  shown = [];
   item = items.find((i) => i.itemId === id) || null;
   $("listView").hidden = Boolean(item);
   $("workView").hidden = !item;
   if (!item) return renderList();
-  const saved = await chrome.storage.local.get([photoKey(id), workKey(id)]);
+  const saved = await chrome.storage.local.get([photoKey(id), workKey(id), codeKey(id)]);
   if (item?.itemId !== id) return;
   photos = saved[photoKey(id)] || [];
   work = saved[workKey(id)] || { seen: {}, panels: [null, null, null] };
   selected = 0;
-  await chrome.storage.local.set({ kolaseAktif: { itemId: id, name: item.name, imageUrl: item.imageUrl, imageCount: item.imageCount, at: Date.now() } });
+  looking = "";
+  barcode = saved[codeKey(id)] || "";
+  await activate();
+  showBarcode();
   $("itemName").textContent = `#${id} ${item.name}`;
   $("itemName").href = item.url;
   $("current").src = item.imageUrl.replace("/thumbnail/", "/");
+  $("lens").href = lensLink($("current").src);
   $("itemNote").textContent = item.note;
-  $("shopWords").value = searchWords(item.name);
+  $("shopWords").value = searchWords(item.name, item.kind);
+  $("shopForm").hidden = item.kind === "manga"; // Otakumode tidak menjual manga
   $("shopStatus").textContent = "";
   $("shopResults").replaceChildren();
-  const links = item.imageCount > 1 ? [["Halaman kyou.id", item.url], ...siteLinks(item.name)] : siteLinks(item.name);
-  $("links").replaceChildren(
-    ...links.map(([label, href]) => {
-      const a = node("a", "btn small", label);
-      a.href = href;
-      a.target = "_blank";
-      a.rel = "noreferrer";
-      return a;
-    }),
-  );
+  const links = item.imageCount > 1 ? [["Halaman kyou.id", item.url], ...siteLinks(item.name, item.kind)] : siteLinks(item.name, item.kind);
+  $("links").replaceChildren(...linkButtons(links));
   scrollTo(0, 0);
   await renderWork();
-  if (!photos.length) searchShop($("shopWords").value);
+  if (item?.itemId !== id) return;
+  if (!barcode && !photos.length) readBarcode().catch(() => showBarcode());
+  if (!photos.length && item.kind !== "manga") searchShop($("shopWords").value);
 }
 const route = () => openItem(Number(location.hash.slice(1)) || 0);
 addEventListener("hashchange", route);
@@ -533,26 +678,30 @@ $("back").addEventListener("click", () => {
 });
 $("done").addEventListener("click", async () => {
   try {
-    await send("photoDone", { body: { itemId: item.itemId, done: !item.done } });
+    await send("photoDone", { body: { itemId: item.itemId, done: !item.done, images: true } });
     if (!item.done) await chrome.storage.local.remove([photoKey(item.itemId), workKey(item.itemId), "kolaseAktif"]);
     await load();
     location.hash = "";
   } catch (error) {
-    $("verdict").textContent = `Gagal menyimpan: ${error.message}`;
+    $("photoStatus").textContent = `Gagal menyimpan: ${error.message}`;
   }
 });
 $("search").addEventListener("input", renderList);
 // Foto baru dari tombol di situs lain langsung masuk ke sini.
 chrome.storage.onChanged.addListener((changes) => {
+  if (changes.bacaAntrean) load();
+  const code = item && changes[codeKey(item.itemId)]?.newValue;
+  if (code && code !== barcode) useBarcode(code);
   const fresh = item && changes[photoKey(item.itemId)]?.newValue;
-  if (!fresh || fresh.length <= photos.length) return;
+  const news = (list) => list.length + list.filter((p) => p.exact).length;
+  if (!fresh || news(fresh) <= news(photos)) return;
   photos = fresh;
   renderWork().then(() => arrange());
 });
 
 async function load() {
   try {
-    ({ items } = await send("figures"));
+    ({ items, queue } = await send("figures"));
     renderList();
   } catch (error) {
     $("count").textContent = `Terputus dari Yukinoshita (${error.message})`;

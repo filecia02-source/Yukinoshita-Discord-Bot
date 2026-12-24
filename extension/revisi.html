@@ -12,13 +12,13 @@
         <img class="logo" src="icons/icon128.png" alt="" />
         <div>
           <h1>Mode Revisi</h1>
-          <p class="sub">Merch bertanda Revision yang perlu foto fisik, urut per rak.</p>
+          <p class="sub">Item bertanda Revision yang perlu foto fisik, urut per rak.</p>
         </div>
       </div>
       <nav class="pages" aria-label="Halaman">
         <a href="riwayat.html">Riwayat skim</a>
         <a href="revisi.html" aria-current="page">Mode Revisi</a>
-        <a href="figure.html">Kolase figure</a>
+        <a href="figure.html">Cari foto</a>
       </nav>
     </header>
 
@@ -30,13 +30,15 @@
         <select id="fCategory" aria-label="Saring kategori"></select>
         <span id="count" role="status"></span>
         <div class="spacer"></div>
-        <button id="locate" type="button" class="btn primary"></button>
+        <button id="refresh" type="button" class="btn primary">Perbarui daftar</button>
+        <button id="locate" type="button" class="btn"></button>
         <button id="copy" type="button" class="btn">Salin item ID</button>
       </div>
       <div class="info">
         <strong id="infoTitle"></strong>
         <span id="live" class="live" role="status"></span>
         <p id="infoText"></p>
+        <p id="queueInfo" role="status"></p>
       </div>
       <main id="list"></main>
     </section>

@@ -18,6 +18,7 @@ MAX_BYTES = 4 * 1024 * 1024
 PRODUCT_PATH = re.compile(r"^/shop/[0-9a-f]{24}/[\w%.,()!&'+~-]*$")
 IMAGE_PATH = re.compile(r"^/shop/product/\w+\.(?:jpe?g|png|webp)$")
 PREVIEW = re.compile(r'data-preview-image="([^"]+)"')
+BARCODE = re.compile(r'"gtin\d*"\s*:\s*"(\d{8,14})"')
 
 
 class ShopError(Exception):
@@ -74,7 +75,9 @@ class FigureShop:
         except json.JSONDecodeError as error:
             raise ShopError("jawaban Otakumode tidak terbaca") from error
 
-    async def photos(self, path: str) -> list[str]:
+    async def product(self, path: str) -> dict:
+        """Foto dan barcode satu produk. Barcodenya hanya ada di halaman produk, tidak bisa dipakai mencari."""
         if not PRODUCT_PATH.match(path):
             raise ShopError("alamat produk tidak valid")
-        return parse_photos(await self._get(path))
+        page = await self._get(path)
+        return {"photos": parse_photos(page), "barcodes": list(dict.fromkeys(BARCODE.findall(page)))}

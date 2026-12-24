@@ -68,11 +68,18 @@ Yukinoshita membuka halaman kategori di kyou.id, memeriksa gambar utama tiap ite
 - Halaman terpisah berisi merch bertanda Revision yang perlu foto fisik, urut per rak.
 - Tab **Bisa difoto** (SS, Omega, RPO BDE), **Alpha**, **Toko lain**, **Lokasi belum jelas**, dan **Sudah difoto**.
 - **Baca lokasi** membaca stok item yang lokasinya belum tercatat, tanpa mengubah tandanya.
+- `/rak` di Discord untuk mengecek rak dan mencari barang dari HP.
 
-### Kolase figure
+### Cari foto
 
+- Berisi semua item bertanda Revision yang gambarnya cuma satu: figure, merch, dan manga. Figure yang gambar utamanya perlu
+  diganti juga masuk.
+- Foto dicari lewat Google Lens, barcode, atau nama. Klik kanan foto di situs mana pun untuk mengirimnya ke item yang sedang
+  dibuka.
+- **Perbarui daftar** membaca antrean Revision di Image Review lewat jendela sendiri, hanya setelah tombolnya ditekan. Kalau
+  banyak item tidak terbaca, daftar lama dipertahankan.
 - Mencari foto figure di Otakumode, atau mengambilnya lewat tombol **Ambil foto dari halaman ini** di MyFigureCollection, Hpoi,
-  Entertainment Earth, BigBadToyStore, dan situs resmi pabrik.
+  Entertainment Earth, BigBadToyStore, bilibili, dan situs resmi pabrik.
 - AI memilah foto zoom, depan, dan belakang, lalu memberi tanda kalau versinya terlihat beda.
 - Kolase tiga panel tersusun otomatis. Fotonya bisa diganti, digeser, dan diperbesar sebelum diunduh.
 - Garis pembatasnya bisa putih atau hitam, dan semua foto figure bisa diunduh sekaligus ke `C:/FOFIS/DB image/Yukinoshita`.

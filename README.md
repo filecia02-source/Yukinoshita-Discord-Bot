@@ -5,7 +5,7 @@
 <p align="center">Bot Discord dan extension Chrome untuk pekerjaan DB Image di Kyou:<br>skim gambar produk kyou.id, progress KPI, dan laporan D2D.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-182%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 182 passing">
+  <img src="https://img.shields.io/badge/Tests-200%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 200 passing">
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
   <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
   <img src="https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3">
@@ -68,7 +68,7 @@ halaman item, lalu menulis toko, rak, dan jumlahnya di kartu riwayat.
 
 ### Mode Revisi
 
-Halaman terpisah di extension, dibuka dari tombol **Mode Revisi** di halaman riwayat. Isinya merch bertanda Revision dengan
+Halaman terpisah di extension, dibuka dari tombol **Mode Revisi** di halaman riwayat. Isinya item bertanda Revision dengan
 alasan Perlu Foto Fisik.
 
 ![Daftar barang yang perlu difoto, urut per rak](docs/12-mode-revisi.png)
@@ -77,17 +77,35 @@ alasan Perlu Foto Fisik.
 - **Alpha, Toko lain, dan Lokasi belum jelas** dipisah di tab sendiri.
 - **Baca lokasi** membuka halaman item yang lokasinya belum terbaca atau sudah lebih dari 7 hari, hanya untuk membaca stoknya.
 - **Sudah difoto** hanya catatan di Yukinoshita. Tanda di kyou.id tidak berubah.
+- **Dari HP:** `/rak` di Discord menampilkan barang yang raknya sudah diisi, urut rak. Bisa dicari (`/rak cari:genshin`), disaring per toko
+  (`/rak toko:Omega`), dan ditandai sudah difoto sambil mengambil barangnya.
 
-### Kolase figure
+### Cari foto
 
-Halaman untuk figure bertanda Revision yang gambarnya cuma satu atau gambar utamanya perlu diganti. Hasilnya kolase tiga
-panel: zoom di kiri, depan di kanan atas, belakang di kanan bawah.
+Halaman untuk item bertanda Revision yang gambarnya cuma satu atau gambar utamanya perlu diganti.
 
-![Halaman Kolase figure dengan foto yang sudah dipilah dan disusun](docs/13-kolase-figure.png)
+![Halaman Cari foto dengan daftar merch yang gambarnya cuma satu](docs/15-cari-foto.png)
+
+- **Figure** disusun jadi kolase tiga panel: zoom di kiri, depan di kanan atas, belakang di kanan bawah.
+- **Merch dan manga** cukup dicari, dicek, lalu diunduh. Situsnya menyesuaikan: MyFigureCollection, Hpoi, bilibili, dan
+  AmiAmi untuk merch, Amazon Jepang dan CDJapan untuk manga.
+- **Google Lens** dan **barcode** bisa dipakai untuk semuanya. Di situs mana pun, klik kanan fotonya, lalu pilih
+  **Kirim foto ini ke Yukinoshita**.
+- **Perbarui daftar** mengambil semua item Revision dari Image Review, termasuk yang tidak pernah di-skim Yukinoshita. Item
+  yang sudah dibenerin otomatis hilang. Tombol yang sama ada di Mode Revisi.
+
+Langkah untuk figure:
+
+![Halaman Cari foto dengan foto figure yang sudah dipilah dan disusun](docs/13-kolase-figure.png)
 
 1. **Cari foto.** Yukinoshita mencari di Otakumode. Kalau tidak ada, buka halaman produknya di MyFigureCollection, Hpoi,
-   Entertainment Earth, BigBadToyStore, atau situs resmi pabriknya, lalu tekan **Ambil foto dari halaman ini**. Foto dari PC
+   Entertainment Earth, BigBadToyStore, bilibili, atau situs resmi pabriknya, lalu tekan **Ambil foto dari halaman ini**. Foto dari PC
    juga bisa ditambahkan.
+   - **Google Lens** dibuka langsung dengan gambar utama item, tanpa perlu mengunggahnya.
+   - **Barcode (JAN)** dibaca dari halaman item di kyou.id, atau diketik sendiri, lalu dipakai mencari di MyFigureCollection,
+     Hpoi, dan Google.
+   - Di Otakumode, barcode dipakai untuk mencocokkan hasil pencarian. Kalau sama, fotonya langsung diambil.
+   - Foto dari halaman dengan barcode yang sama diberi tanda **Barcode cocok**.
 2. **Pilah.** AI mengenali foto zoom, depan, dan belakang, lalu membandingkan versinya dengan gambar di kyou.id. Foto yang
    versinya terlihat beda tidak dipasang otomatis.
 3. **Atur.** Foto di tiap panel bisa diganti, digeser, dan diperbesar, dan garis pembatasnya bisa putih atau hitam. Setelah
@@ -99,7 +117,7 @@ Hasil unduhan masuk ke `C:/FOFIS/DB image/Yukinoshita`, satu folder per item ID.
 `YUKINOSHITA_PHOTO_DIR` di `.env`. File lama tidak pernah ditimpa.
 
 Tidak ada foto buatan AI. Kalau ada sudut yang belum ketemu, kolasenya ditulis belum lengkap dan belum bisa diunduh. Foto
-milik penjual atau kolektor tidak dicari.
+milik penjual atau kolektor tidak dicari otomatis.
 
 ### Checked otomatis
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Yukinoshita",
-  "version": "0.19.0",
+  "version": "0.24.0",
   "description": "Saran skim, daftar foto, dan kolase figure untuk kyou.id. Hanya menandai setelah kamu menyetujui.",
   "minimum_chrome_version": "111",
   "host_permissions": [
@@ -12,7 +12,8 @@
     "https://*.hpoi.net/*",
     "https://*.hpoi.net.cn/*",
     "https://*.entertainmentearth.com/*",
-    "https://*.bigbadtoystore.com/*"
+    "https://*.bigbadtoystore.com/*",
+    "https://*.hdslb.com/*"
   ],
   "icons": {
     "16": "icons/icon16.png",
@@ -56,6 +57,8 @@
       ],
       "js": [
         "gallery.js",
+        "barcode.js",
+        "foto.js",
         "ambil.js"
       ],
       "run_at": "document_idle"
@@ -76,6 +79,7 @@
         "https://otakumode.com/*",
         "https://*.entertainmentearth.com/*",
         "https://*.bigbadtoystore.com/*",
+        "https://mall.bilibili.com/*",
         "https://*.goodsmile.com/*",
         "https://segaplaza.jp/*",
         "https://bsp-prize.jp/*",
@@ -83,6 +87,8 @@
         "https://*.kotobukiya.co.jp/*"
       ],
       "js": [
+        "barcode.js",
+        "foto.js",
         "ambil.js"
       ],
       "run_at": "document_idle"
@@ -90,6 +96,7 @@
   ],
   "permissions": [
     "alarms",
+    "contextMenus",
     "storage",
     "unlimitedStorage"
   ],

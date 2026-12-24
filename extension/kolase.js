@@ -57,14 +57,15 @@ function startPos(index, image, seen) {
 }
 
 // Foto dari satu halaman produk adalah figure yang sama, jadi versinya diputuskan bersama lewat suara terbanyak.
-// Seri dianggap ragu. Foto dari PC (tanpa halaman) dinilai sendiri-sendiri.
+// Kalau barcode di halamannya sama, produknya pasti sama. Seri dianggap ragu.
+// Foto yang dikirim satu-satu lewat klik kanan (single) dinilai sendiri: halamannya bisa berisi banyak produk. Foto dari PC (tanpa halaman) dinilai sendiri-sendiri.
 function settleVersions(photos, seen) {
   const settled = { ...seen };
-  for (const page of new Set(photos.map((p) => p.page).filter(Boolean))) {
-    const group = photos.filter((p) => p.page === page && seen[p.url]);
+  for (const page of new Set(photos.filter((p) => !p.single).map((p) => p.page).filter(Boolean))) {
+    const group = photos.filter((p) => p.page === page && !p.single && seen[p.url]);
     const votes = (version) => group.filter((p) => seen[p.url].version === version && !["lain", "ragu"].includes(seen[p.url].view)).length;
     const [same, other] = [votes("cocok"), votes("beda")];
-    const version = same > other ? "cocok" : other > same ? "beda" : "ragu";
+    const version = group.some((p) => p.exact) || same > other ? "cocok" : other > same ? "beda" : "ragu";
     for (const p of group) settled[p.url] = { ...seen[p.url], version };
   }
   return settled;
@@ -93,7 +94,14 @@ const tidy = (text) => text.replace(/[\s/]+/g, " ").replace(/^[\s\-â€“+]+|[\s\-â
 const bare = (name) => tidy(name.replace(/\[[^\]]*\]|\([^)]*\)/g, " "));
 
 // "PVC Figure 1/7 Suzune Miyama - Selection Project" -> "Suzune Miyama"
-function searchWords(name) {
+// Manga: "Shueisha Jump Manga Moriarty the Patriot / Yuukoku no Moriarty 20 - Hikaru Miyoshi" -> "Yuukoku no Moriarty 20"
+function searchWords(name, kind = "figure") {
+  if (kind === "manga") {
+    const title = bare(name.replaceAll(" / ", " \u0001 ")).replace(/^.*?\bManga\s+/i, "").replace(/ - [^-]*$/, "");
+    return tidy(title.split("\u0001").at(-1)) || bare(name);
+  }
+  // Merch: judul serinya ikut, karena nama barangnya sering terlalu umum.
+  if (kind === "merch") return bare(name.replaceAll(" - ", " "));
   const front = name.replace(/\[[^\]]*\]|\([^)]*\)/g, " ").split(" - ")[0];
   return tidy(front.replace(BRANDS, " ").replace(FILLER, " ")) || bare(name);
 }
@@ -112,18 +120,34 @@ function otherLine(name, title) {
   return line && !flat(title).includes(flat(line)) ? line : "";
 }
 
-function siteLinks(name) {
-  const full = encodeURIComponent(bare(name));
-  const words = encodeURIComponent(searchWords(name));
-  const official = encodeURIComponent(`${searchWords(name)} (site:goodsmile.com OR site:segaplaza.jp OR site:bsp-prize.jp OR site:taito.co.jp OR site:kotobukiya.co.jp)`);
+// Situs yang bisa dicari. Kata pencariannya sudah siap dipakai di alamat.
+const SITES = {
+  mfc: ["MyFigureCollection", (q) => `https://myfigurecollection.net/?_tb=item&keywords=${q}`],
+  hpoi: ["Hpoi", (q) => `https://www.hpoi.net/search?keyword=${q}`],
+  ee: ["Entertainment Earth", (q) => `https://www.entertainmentearth.com/s/?query1=${q}`],
+  bbts: ["BigBadToyStore", (q) => `https://www.bigbadtoystore.com/Search?SearchText=${q}`],
+  bilibili: ["bilibili", (q) => `https://mall.bilibili.com/neul-next/index.html?page=flow_searchResult&keyword=${q}`],
+  amiami: ["AmiAmi", (q) => `https://www.amiami.com/eng/search/list/?s_keywords=${q}`],
+  amazon: ["Amazon Jepang", (q) => `https://www.amazon.co.jp/s?k=${q}`],
+  cdjapan: ["CDJapan", (q) => `https://www.cdjapan.co.jp/searchuni?q=${q}`],
+  google: ["Google", (q) => `https://www.google.com/search?q=${q}`],
+};
+const BY_CODE = { figure: ["mfc", "hpoi"], merch: ["mfc", "hpoi", "amiami"], manga: ["amazon", "cdjapan"] };
+const BY_NAME = { figure: ["mfc", "hpoi", "ee", "bbts", "bilibili"], merch: ["mfc", "hpoi", "bilibili", "amiami"], manga: ["amazon", "cdjapan"] };
+const linksTo = (sites, words) => sites.map((key) => [SITES[key][0], SITES[key][1](encodeURIComponent(words))]);
+const barcodeLinks = (code, kind = "figure") => [...linksTo(BY_CODE[kind], code), ...linksTo(["google"], `"${code}"`)];
+
+// Google Lens langsung memuat gambarnya dari alamat ini, jadi tidak perlu diunggah.
+const lensLink = (imageUrl) => `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(imageUrl)}`;
+
+function siteLinks(name, kind = "figure") {
+  const words = searchWords(name, kind);
+  const official = `${words} (site:goodsmile.com OR site:segaplaza.jp OR site:bsp-prize.jp OR site:taito.co.jp OR site:kotobukiya.co.jp)`;
   return [
-    ["MyFigureCollection", `https://myfigurecollection.net/?_tb=item&keywords=${words}`],
-    ["Hpoi", `https://www.hpoi.net/search?keyword=${words}`],
-    ["Entertainment Earth", `https://www.entertainmentearth.com/s/?query1=${words}`],
-    ["BigBadToyStore", `https://www.bigbadtoystore.com/Search?SearchText=${words}`],
-    ["Situs resmi", `https://www.google.com/search?q=${official}`],
-    ["Google", `https://www.google.com/search?q=${full}`],
+    ...linksTo(BY_NAME[kind], words),
+    ...(kind === "figure" ? [["Situs resmi", SITES.google[1](encodeURIComponent(official))]] : []),
+    ...linksTo(["google"], bare(name)),
   ];
 }
 
-if (typeof module !== "undefined") module.exports = { PANELS, cropOf, contentTop, startPos, settleVersions, pickPhotos, searchWords, rankProducts, otherLine, siteLinks };
+if (typeof module !== "undefined") module.exports = { PANELS, cropOf, contentTop, startPos, settleVersions, pickPhotos, searchWords, rankProducts, otherLine, siteLinks, barcodeLinks, lensLink };

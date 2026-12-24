@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width" />
-    <title>Kolase figure Yukinoshita</title>
+    <meta name="referrer" content="no-referrer" />
+    <title>Cari foto Yukinoshita</title>
     <link rel="stylesheet" href="riwayat.css" />
   </head>
   <body>
@@ -11,14 +12,14 @@
       <div class="brand">
         <img class="logo" src="icons/icon128.png" alt="" />
         <div>
-          <h1>Kolase figure</h1>
-          <p class="sub">Figure bertanda Revision yang gambarnya kurang atau kolasenya perlu diganti.</p>
+          <h1>Cari foto</h1>
+          <p class="sub">Item bertanda Revision yang gambarnya kurang atau gambar utamanya perlu diganti.</p>
         </div>
       </div>
       <nav class="pages" aria-label="Halaman">
         <a href="riwayat.html">Riwayat skim</a>
         <a href="revisi.html">Mode Revisi</a>
-        <a href="figure.html" aria-current="page">Kolase figure</a>
+        <a href="figure.html" aria-current="page">Cari foto</a>
       </nav>
     </header>
 
@@ -26,39 +27,50 @@
       <nav id="tabs" class="tabs" role="tablist"></nav>
       <section class="panel">
         <div class="toolbar">
-          <input id="search" type="search" placeholder="Cari nama atau item ID" aria-label="Cari nama atau item ID" />
+          <input id="search" type="search" placeholder="Cari nama, item ID, atau kategori" aria-label="Cari nama, item ID, atau kategori" />
           <span id="count" role="status"></span>
+          <div class="spacer"></div>
+          <button id="refresh" type="button" class="btn primary">Perbarui daftar</button>
         </div>
-        <div class="info"><strong id="infoTitle"></strong><p id="infoText"></p></div>
+        <div class="info"><strong id="infoTitle"></strong><p id="infoText"></p><p id="queueInfo" role="status"></p></div>
         <main id="list" class="grid"></main>
       </section>
     </div>
 
     <section id="workView" class="panel" hidden>
       <div class="toolbar">
-        <button id="back" type="button" class="btn">← Daftar figure</button>
+        <button id="back" type="button" class="btn">← Daftar item</button>
         <a id="itemName" class="name" target="_blank" rel="noreferrer"></a>
         <div class="spacer"></div>
+        <a id="manager" class="btn file" target="_blank" rel="noreferrer">Buka Image Manager</a>
         <button id="done" type="button" class="btn"></button>
       </div>
       <div class="work">
         <div class="side">
           <h2>Gambar di kyou.id sekarang</h2>
           <img id="current" alt="Gambar utama item di kyou.id" />
+          <a id="lens" class="btn file" target="_blank" rel="noreferrer">Cari pakai gambar ini di Google Lens</a>
           <p id="itemNote" class="note"></p>
           <h2>1. Cari foto</h2>
+          <form id="codeForm" class="row">
+            <input id="code" type="search" inputmode="numeric" placeholder="Barcode (JAN)" aria-label="Barcode produk" />
+            <button type="submit" class="btn">Pakai barcode</button>
+            <button id="codeRead" type="button" class="btn">Baca dari kyou.id</button>
+          </form>
+          <p id="codeStatus" class="soft" role="status"></p>
+          <div id="codeLinks" class="links"></div>
           <form id="shopForm" class="row">
             <input id="shopWords" type="search" aria-label="Kata pencarian di Otakumode" />
             <button type="submit" class="btn primary">Cari di Otakumode</button>
           </form>
           <p id="shopStatus" class="soft" role="status"></p>
           <div id="shopResults" class="results"></div>
-          <p class="soft">Tidak ketemu? Buka halaman produknya di salah satu situs ini, lalu tekan <b>Ambil foto dari halaman ini</b> di pojok kanan bawah.</p>
+          <p class="soft">Situs lain, dicari pakai nama. Buka halaman produknya, lalu tekan <b>Ambil foto dari halaman ini</b> di pojok kanan bawah. Di situs yang tidak punya tombol itu, klik kanan fotonya, lalu <b>Kirim foto ini ke Yukinoshita</b>.</p>
           <div id="links" class="links"></div>
           <label class="btn file">Tambah foto dari PC<input id="files" type="file" accept="image/*" multiple /></label>
         </div>
         <div class="side">
-          <h2>2. Pilih foto untuk panel <span id="panelName"></span></h2>
+          <h2 id="photoTitle"></h2>
           <p id="photoStatus" class="soft" role="status"></p>
           <button id="allow" type="button" class="btn primary" hidden></button>
           <div class="row">
@@ -67,7 +79,13 @@
           </div>
           <div id="photos" class="photos"></div>
         </div>
-        <div class="side">
+        <div class="side" id="previewSide">
+          <h2>3. Cek dan unduh</h2>
+          <img id="preview" alt="Foto yang dipilih" />
+          <p id="previewInfo" class="soft" role="status"></p>
+          <button id="previewSave" type="button" class="btn primary">Unduh foto ini</button>
+        </div>
+        <div class="side" id="collageSide">
           <h2>3. Atur kolase</h2>
           <canvas id="canvas" width="1200" height="1200" tabindex="0" aria-label="Kolase. Klik panel untuk memilih, geser untuk memindahkan foto."></canvas>
           <label class="row">Perbesar <input id="zoom" type="range" min="1" max="4" step="0.01" /></label>
@@ -83,6 +101,7 @@
       </div>
     </section>
     <script src="umum.js"></script>
+    <script src="barcode.js"></script>
     <script src="kolase.js"></script>
     <script src="figure.js"></script>
   </body>

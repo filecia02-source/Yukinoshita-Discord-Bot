@@ -26,7 +26,7 @@ from google import genai
 from google.genai import types
 from .bot_telemetry import BotTelemetry
 from .chat_log import ChatLogMessage, ChatLogStore, import_discord_history, import_saved_histories
-from . import auto_mark, dashboard, skim_agent, work_data
+from . import auto_mark, dashboard, rak, skim_agent, work_data
 from .claude_client import CLAUDE_MODEL, ClaudeClient, is_claude_model
 
 # ==============================================================================
@@ -5446,6 +5446,7 @@ async def slash_bantuan(interaction: discord.Interaction):
         "• `/tanya`, `/ringkas` — Obrolan, baca URL, dan ringkas dokumen/gambar.\n"
         "• `/ingat`, `/pelajari`, `/memori` — Kelola memori permanen khusus akunmu.\n"
         "• `/progress` — Progress KPI Image Review hari ini: target, pace, proyeksi, riwayat, dan pengingat (khusus owner).\n"
+        "• `/rak` — Barang yang perlu difoto, urut rak. Bisa dicari dan ditandai sudah difoto dari HP (khusus owner).\n"
         "• `/skim` — Saran Checked / Revision untuk figure dan merch di kyou.id (khusus owner, hanya di PC).\n"
         "• `/model`, `/status`, `/reset`, `/matikan` — Cek model, status, reset riwayat chat, atau matikan bot."
     )
@@ -5486,6 +5487,23 @@ async def slash_progress(
         store.set_meta(dashboard.REMINDERS_KEY, pengingat.value)
         text = f"🔔 Pengingat KPI: **{pengingat.name}**\n\n{text}"
     await interaction.response.send_message(text, ephemeral=True)
+
+
+@bot.tree.command(name="rak", description="Barang yang perlu difoto dan raknya jelas, urut rak (khusus owner)")
+@app_commands.describe(
+    cari="Nama, item ID, kategori, atau nomor rak. Tanpa toko, dicari di semua lokasi",
+    toko="Hanya satu toko. Kosong = SS, Omega, dan RPO BDE",
+)
+@app_commands.choices(toko=[app_commands.Choice(name=name, value=value) for value, name in rak.SHOPS.items()])
+async def slash_rak(
+    interaction: discord.Interaction, cari: str = "", toko: Optional[app_commands.Choice[str]] = None
+):
+    owner_id = get_configured_owner_id()
+    if owner_id is None or interaction.user.id != owner_id:
+        await interaction.response.send_message("Perintah ini hanya bisa dijalankan oleh pemilik bot.", ephemeral=True)
+        return
+    view = rak.RakView(skim_agent.SkimStore(SKIM_DB_FILE), toko.value if toko else "", cari)
+    await interaction.response.send_message(**view.message(), ephemeral=True)
 
 
 def auto_problem(agent: skim_agent.SkimAgent, auto: str, mode: str, category: str, engine: str) -> str:

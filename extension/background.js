@@ -1,5 +1,6 @@
 // Satu-satunya bagian yang bicara dengan bot di PC ini.
-const ROUTES = { status: "GET", items: "POST", label: "POST", suggestions: "POST", history: "GET", stop: "POST", dismiss: "POST", dashboard: "POST", gallery: "POST", auto: "POST", review: "POST", revisi: "GET", photoDone: "POST", locate: "POST", figures: "GET" };
+importScripts("foto.js");
+const ROUTES = { status: "GET", items: "POST", label: "POST", suggestions: "POST", history: "GET", stop: "POST", dismiss: "POST", dashboard: "POST", gallery: "POST", auto: "POST", review: "POST", revisi: "GET", photoDone: "POST", locate: "POST", figures: "GET", queue: "POST" };
 const BOT_TAB_KEY = "botTab"; // { sessionId, tabId }
 let config;
 let opening = null;
@@ -106,6 +107,7 @@ const finishGallery = (tabId, itemId, images, stock, raw) =>
   });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  if ((await readReading())?.tabId === tabId) await endReading("jendelanya ditutup");
   const gallery = await readGallery();
   if (gallery?.tabId === tabId) {
     await chrome.storage.session.remove(GALLERY_KEY);
@@ -129,7 +131,9 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 // Cadangan kalau belum ada halaman kyou.id yang terbuka: cek sesi baru tiap 30 detik.
 chrome.alarms.create("cek-sesi", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "cek-sesi") callBot("status").then(flushMarks).catch(() => {});
+  if (alarm.name !== "cek-sesi") return;
+  callBot("status").then(flushMarks).catch(() => {});
+  readReading().then((reading) => reading && Date.now() - reading.at > READ_TIMEOUT && endReading("terlalu lama"));
 });
 
 // ---- Tab pekerja: menandai saran yang kamu setujui dari riwayat, satu per satu ----
@@ -293,20 +297,63 @@ const finishJob = (itemId, ok, message, siteMark = "") =>
     .then((auto) => auto && reportAuto(auto).catch(() => {}))
     .then(() => setTimeout(nextJob, 800));
 
+// ---- Perbarui daftar: membaca semua item Revision di Image Review lewat jendela sendiri ----
+const READING_KEY = "bacaAntrean"; // { tabId, at }
+const READ_RESULT = "hasilAntrean"; // { problem, at }
+const READ_TIMEOUT = 5 * 60000;
+const readReading = async () => (await chrome.storage.session.get(READING_KEY))[READING_KEY] || null;
+async function endReading(problem) {
+  const reading = await readReading();
+  await chrome.storage.local.set({ [READ_RESULT]: { problem, at: Date.now() } });
+  await chrome.storage.session.remove(READING_KEY);
+  if (reading) await chrome.tabs.remove(reading.tabId).catch(() => {});
+}
+const startReading = () =>
+  locked(async () => {
+    if (await readReading()) return;
+    // Tidak diminimize: Chrome menghentikan sebagian proses halaman yang tidak terlihat.
+    const win = await chrome.windows.create({ url: "about:blank", focused: false, state: "normal" });
+    const tabId = win.tabs[0].id;
+    await chrome.storage.session.set({ [READING_KEY]: { tabId, at: Date.now() } });
+    await chrome.tabs.update(tabId, { url: "https://team.kyou.id/mulmed/image-review" });
+  });
+async function finishReading(tabId, result) {
+  if ((await readReading())?.tabId !== tabId) return;
+  const problem = result?.problem || (await callBot("queue", result).then(() => "", (error) => ({ 404: "bot perlu di-restart", 422: "banyak item tidak terbaca" })[error.status] || error.message));
+  await endReading(String(problem).slice(0, 200));
+}
+
 const MAX_FIGURE_PHOTOS = 60;
-const takePhotos = (message, sender) =>
+const takePhotos = (message, page) =>
   locked(async () => {
     const { kolaseAktif } = await chrome.storage.local.get("kolaseAktif");
-    if (!kolaseAktif || kolaseAktif.itemId !== message.itemId) throw new Error("itemnya sudah ditutup");
+    if (!kolaseAktif || (message.itemId ?? kolaseAktif.itemId) !== kolaseAktif.itemId) throw new Error("itemnya sudah ditutup");
     const key = `foto:${kolaseAktif.itemId}`;
     const photos = (await chrome.storage.local.get(key))[key] || [];
     const known = new Set(photos.map((p) => p.url));
     const urls = (Array.isArray(message.urls) ? message.urls : []).filter((url) => typeof url === "string" && url.startsWith("https://") && url.length < 1000 && !known.has(url));
     const added = [...new Set(urls)].slice(0, MAX_FIGURE_PHOTOS - photos.length);
+    const exact = message.exact === true ? { exact: true } : {}; // barcode di halamannya sama
+    for (const p of photos) if (exact.exact && message.urls.includes(p.url)) p.exact = true;
     const title = String(message.title || "").slice(0, 200);
-    await chrome.storage.local.set({ [key]: [...photos, ...added.map((url) => ({ url, page: sender.tab?.url || sender.url, title }))] });
+    await chrome.storage.local.set({ [key]: [...photos, ...added.map((url) => ({ url, page, title, ...exact, ...(message.single ? { single: true } : {}) }))] });
     return { added: added.length };
   });
+
+// Klik kanan di foto mana pun, termasuk situs dari hasil Google Lens. Alamatnya hanya terbaca saat menunya kamu tekan.
+const SEND_PHOTO = "kirimFoto";
+chrome.runtime.onInstalled.addListener(() =>
+  chrome.contextMenus.create({ id: SEND_PHOTO, title: "Kirim foto ini ke Yukinoshita", contexts: ["image"] }, () => void chrome.runtime.lastError),
+);
+chrome.contextMenus.onClicked.addListener(async (info) => {
+  if (info.menuItemId !== SEND_PHOTO) return;
+  const url = kyouPhoto.original(info.srcUrl || "");
+  const added = await takePhotos({ urls: [url], single: true }, info.pageUrl || url).then((state) => state.added, () => 0);
+  // Tanda di ikon extension: +1 masuk, ! tidak masuk (belum ada item yang dibuka, fotonya sudah ada, atau bukan foto biasa).
+  await chrome.action.setBadgeBackgroundColor({ color: added ? "#16a34a" : "#dc2626" });
+  await chrome.action.setBadgeText({ text: added ? "+1" : "!" });
+  setTimeout(() => chrome.action.setBadgeText({ text: "" }), 4000);
+});
 
 const openHistory = () => chrome.tabs.create({ url: chrome.runtime.getURL("riwayat.html") });
 chrome.action.onClicked.addListener(openHistory);
@@ -316,13 +363,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.route === "openHistory") return void openHistory();
   if (message?.route === "whoami") {
     // Tab Yukinoshita = tab yang dibuka extension untuk sesi ini. Tab pekerja = tab untuk menandai.
-    Promise.all([readBotTab(), readWorker(), readJobs()]).then(([known, worker, jobs]) => {
+    Promise.all([readBotTab(), readWorker(), readJobs(), readReading()]).then(([known, worker, jobs, reading]) => {
       const tabId = sender.tab?.id;
       const job = worker?.tabId === tabId ? jobs[worker.itemId] : null;
       sendResponse({
         ok: true,
         state: {
           botSession: known && known.tabId === tabId ? known.sessionId : "",
+          readQueue: reading?.tabId === tabId,
           workerJob: job?.status === "proses" ? {
                   itemId: job.itemId,
                   status: job.mark || "revision",
@@ -346,8 +394,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return void sendResponse({ ok: true, state: {} });
   }
   if (message?.route === "takePhotos") {
-    // Dari tombol "Ambil foto dari halaman ini": hanya untuk item yang sedang kamu kerjakan di Kolase figure.
-    takePhotos(message, sender).then(
+    // Dari tombol "Ambil foto dari halaman ini": hanya untuk item yang sedang kamu buka di Cari foto.
+    takePhotos(message, sender.tab?.url || sender.url).then(
       (state) => sendResponse({ ok: true, state }),
       (error) => sendResponse({ ok: false, error: String(error.message || error) }),
     );
@@ -358,6 +406,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender.tab && !sender.url?.startsWith(chrome.runtime.getURL(""))) return;
     const chosen = (Array.isArray(message.items) ? message.items : []).slice(0, 200).map((item) => ({ ...item, auto: false }));
     addJobs(chosen).then(
+      () => sendResponse({ ok: true, state: {} }),
+      (error) => sendResponse({ ok: false, error: String(error.message || error) }),
+    );
+    return true;
+  }
+  if (message?.route === "queueDone") {
+    finishReading(sender.tab?.id, message.result).catch(() => {});
+    return void sendResponse({ ok: true, state: {} });
+  }
+  if (message?.route === "readQueue") {
+    // Hanya dari halaman extension, bukan dari halaman web.
+    if (!sender.url?.startsWith(chrome.runtime.getURL(""))) return;
+    startReading().then(
       () => sendResponse({ ok: true, state: {} }),
       (error) => sendResponse({ ok: false, error: String(error.message || error) }),
     );
@@ -377,7 +438,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     });
     return true;
   }
-  if (!Object.hasOwn(ROUTES, message?.route) || ["gallery", "auto"].includes(message.route)) return;
+  if (!Object.hasOwn(ROUTES, message?.route) || ["gallery", "auto", "queue"].includes(message.route)) return;
   // Hanya dari halaman Mode Revisi, bukan dari halaman web.
   if (["photoDone", "locate"].includes(message.route) && !sender.url?.startsWith(chrome.runtime.getURL(""))) return;
   (message.route === "label" ? sendMark(message.body) : callBot(message.route, message.body)).then(

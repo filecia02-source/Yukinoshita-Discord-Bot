@@ -341,7 +341,7 @@ class AutoMarkTests(unittest.IsolatedAsyncioTestCase):
         self.store.save_stock(2, skim.parse_stock(FAR_STOCK))
         rows = {r["itemId"]: r for r in self.store.photo_list()}
         self.assertEqual({n: (r["photo"], r["stale"]) for n, r in rows.items()},
-                         {1: ("bisa", False), 2: ("tidak", False), 3: ("", True), 5: ("", True)})  # 7 belum ditandai
+                         {1: ("bisa", False), 2: ("tidak", False), 3: ("", True), 5: ("", True), 6: ("", True)})  # 7 belum ditandai
         self.assertEqual(rows[1]["reasons"], ["Perlu Foto Fisik", "Bad Main Image"])
         self.assertEqual(rows[1]["stock"][0]["rack"], "1A-05")
 
@@ -358,7 +358,7 @@ class AutoMarkTests(unittest.IsolatedAsyncioTestCase):
         before = [(r["itemId"], r["status"], r["mark"], r["note"]) for r in self.store.history()]
         state = await self.post(self.agent._handle_locate, {})
         self.assertTrue(state["gallery"]["survey"])
-        self.assertEqual(set(self.agent._survey), {3, 5})
+        self.assertEqual(set(self.agent._survey), {3, 5, 6})
         await self.post(self.agent._handle_gallery, {"itemId": 3, "images": [], "stock": SS_STOCK, "raw": {}})
         self.assertEqual({r["itemId"]: r["photo"] for r in self.store.photo_list()}[3], "bisa")
         self.assertFalse((Path(self.tmp.name) / skim.SURVEY_LOG).exists())  # teks mentah hanya untuk uji

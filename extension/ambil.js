@@ -1,8 +1,9 @@
-// Tombol "Ambil foto dari halaman ini" untuk kolase figure. Hanya muncul kalau kamu sedang mengerjakan satu item di
-// halaman Kolase figure, dan hanya mengambil alamat fotonya setelah tombolnya kamu tekan.
+// Tombol "Ambil foto dari halaman ini". Hanya muncul kalau kamu sedang mengerjakan satu item di
+// halaman Cari foto, dan hanya mengambil alamat fotonya setelah tombolnya kamu tekan.
 (() => {
   const ACTIVE_MS = 2 * 60 * 60 * 1000;
   const MIN_SIDE = 300;
+  const BARCODE_WAIT_MS = 40000;
   const MAX_PHOTOS = 24;
   const IMAGE = /\.(?:jpe?g|png|webp)(?:$|[?!])/i;
   const kyou = location.hostname === "kyou.id";
@@ -30,11 +31,41 @@
       // Versi besar dari foto kecil biasanya ada di tautan atau atribut data.
       const large = [img.dataset.previewImage, img.dataset.zoomImage, img.dataset.large, IMAGE.test(link) ? link : ""].find(Boolean);
       if (!large && Math.min(img.naturalWidth, img.naturalHeight) < MIN_SIDE) continue;
-      const url = absolute(large || widest(img.srcset) || img.currentSrc || img.src);
+      const url = kyouPhoto.original(absolute(large || widest(img.srcset) || img.currentSrc || img.src));
       if (url && !USER_PHOTO.test(url)) found.add(url);
     }
     return [...found].slice(0, MAX_PHOTOS);
   }
+
+  // Tulisan "Barcode: ..." di halaman item kyou.id. Muncul belakangan, jadi ditunggu.
+  const onItem = (active) => location.pathname.split("/")[2] === String(active.itemId);
+  function barcodeHere() {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (!/barcode/i.test(walker.currentNode.textContent)) continue;
+      let box = walker.currentNode.parentElement;
+      for (let up = 0; box && up < 3; up++, box = box.parentElement) {
+        if (box.closest("script, style")) break;
+        const code = kyouBarcode.read(box.innerText);
+        if (code) return code;
+      }
+    }
+    return "";
+  }
+  let reading = false;
+  async function readBarcode(active) {
+    if (reading) return;
+    reading = true;
+    for (const until = Date.now() + BARCODE_WAIT_MS; Date.now() < until; await new Promise((r) => setTimeout(r, 1000))) {
+      const code = barcodeHere();
+      if (code) return chrome.storage.local.set({ [`barcode:${active.itemId}`]: code });
+    }
+    reading = false;
+  }
+  // Halaman hasil pencarian memuat barcode yang kamu ketik sendiri, jadi bukan bukti produknya sama.
+  const sameProduct = (active) =>
+    !kyou && Boolean(active.barcode) && !location.href.includes(active.barcode) &&
+    kyouBarcode.inText(active.barcode, [document.body.innerText, ...[...document.querySelectorAll('script[type="application/ld+json"]')].map((s) => s.textContent)].join("\n"));
 
   const host = document.createElement("div");
   const root = host.attachShadow({ mode: "closed" });
@@ -53,15 +84,16 @@
     if (!event.isTrusted || !item) return;
     const urls = photosHere(item);
     if (!urls.length) return void (text.textContent = "Tidak ada foto produk yang cukup besar di halaman ini.");
-    const reply = await chrome.runtime.sendMessage({ route: "takePhotos", itemId: item.itemId, urls, title: document.title }).catch(() => null);
-    text.textContent = reply?.ok ? `${reply.state.added} foto baru masuk. Kembali ke tab Kolase figure.` : "Gagal menyimpan. Muat ulang halaman ini, lalu coba lagi.";
+    const reply = await chrome.runtime.sendMessage({ route: "takePhotos", itemId: item.itemId, urls, title: document.title, exact: sameProduct(item) }).catch(() => null);
+    text.textContent = reply?.ok ? `${reply.state.added} foto baru masuk. Kembali ke tab Cari foto.` : "Gagal menyimpan. Muat ulang halaman ini, lalu coba lagi.";
   });
 
   const show = (active) => {
     const fresh = active && Date.now() - active.at < ACTIVE_MS;
-    if (!fresh || (kyou && !location.pathname.startsWith(`/items/${active.itemId}`))) return void host.remove();
-    if (item?.itemId !== active.itemId) text.textContent = `Kolase: ${active.name}`;
+    if (!fresh || (kyou && !onItem(active))) return void host.remove();
+    text.textContent = `Yukinoshita: ${active.name}${sameProduct(active) ? " · Barcode cocok" : ""}`;
     item = active;
+    if (kyou && !active.barcode) readBarcode(active).catch(() => {});
     if (!host.isConnected) document.documentElement.append(host);
   };
   chrome.storage.local.get("kolaseAktif").then((saved) => show(saved.kolaseAktif));

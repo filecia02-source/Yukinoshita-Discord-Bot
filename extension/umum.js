@@ -42,6 +42,29 @@ function stockLine(i) {
   return line;
 }
 
+// Perbarui daftar: membaca antrean Revision di Image Review, termasuk item yang tidak pernah di-skim Yukinoshita.
+const shortDate = (when) => new Date(when).toLocaleString("id", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+async function renderQueue(queue) {
+  const { bacaAntrean: reading } = await chrome.storage.session.get("bacaAntrean");
+  const { hasilAntrean: last } = await chrome.storage.local.get("hasilAntrean");
+  const button = $("refresh");
+  button.disabled = Boolean(reading);
+  button.textContent = reading ? "Sedang memperbarui…" : "Perbarui daftar";
+  button.onclick = async () => {
+    button.disabled = true;
+    await send("readQueue").catch((error) => ($("queueInfo").textContent = `Gagal memperbarui: ${error.message}`));
+  };
+  const lines = [];
+  if (reading) lines.push("Membaca Image Review di jendela lain. Jendelanya jangan di-minimize.");
+  else if (last?.problem) lines.push(`Gagal memperbarui ${shortDate(last.at)}: ${last.problem}.`);
+  if (queue?.at) {
+    lines.push(`${queue.read} item Revision dari Image Review, dibaca ${shortDate(queue.at)}.`);
+    if (queue.read < queue.total) lines.push(`${queue.total - queue.read} item tidak terbaca.`);
+  } else if (!reading) lines.push("Daftar ini baru berisi item yang pernah di-skim. Tekan Perbarui daftar untuk mengambil semuanya dari Image Review.");
+  $("queueInfo").textContent = lines.join(" ");
+}
+const markedLine = (i) => (i.by ? [node("p", "note", `Ditandai ${shortDate(i.markedAt)} oleh ${i.by}`)] : []);
+
 // Ikon garis sederhana, tanpa data dari luar.
 const ICON = {
   image:
