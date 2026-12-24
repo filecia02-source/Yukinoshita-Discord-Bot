@@ -148,6 +148,8 @@ Setelah difoto, tekan **Sudah difoto**. Itemnya pindah ke tab sebelah, lengkap d
 
 Dari HP, pakai `/rak` di Discord untuk cek rak, cari barang, menandai yang sudah difoto, dan membuka Image Manager.
 
+![/rak di Discord: barang per rak, tandai sudah difoto, pindah halaman](docs/16-rak.png)
+
 ## Discord
 
 ### Progress KPI
