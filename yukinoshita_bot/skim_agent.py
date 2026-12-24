@@ -9,10 +9,12 @@ saran, extension baru menandai setelah pemilik akun menekan tombol setuju.
 from __future__ import annotations
 
 import asyncio
+import base64
 import colorsys
 import csv
 import hmac
 import io
+import itertools
 import json
 import os
 import re
@@ -20,7 +22,7 @@ import secrets
 import sqlite3
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Awaitable, Callable, Iterable, Literal, Optional
@@ -31,7 +33,7 @@ from aiohttp import web
 from google.genai import types
 from pydantic import BaseModel
 
-from . import auto_mark, dashboard, item_names
+from . import auto_mark, dashboard, figure_shop, item_names
 
 WIB = timezone(timedelta(hours=7))
 HOST = "127.0.0.1"
@@ -90,13 +92,26 @@ MINI_RULES_FILE = "skim_rules_mini.md"
 NAME_RULES_FILE = "skim_rules_nama.md"
 GALLERY_RULES_FILE = "skim_rules_galeri.md"
 MERCH_GALLERY_RULES_FILE = "skim_rules_galeri_merch.md"
+COLLAGE_RULES_FILE = "skim_rules_kolase.md"
+# Kode alasan di jendela Revision kyou.id -> namanya.
+SITE_REASONS = {
+    "front_image": "Bad Main Image", "physical_photo": "Perlu Foto Fisik", "image_count": "Image only 1",
+    "item_name": "Wrong Item Name",
+}
+STOCK_MAX_DAYS = 7  # lokasi yang lebih lama dari ini dibaca ulang
+RACK_RETRY_HOURS = 12  # rak yang belum terbaca dicoba lagi setelah ini
+SURVEY_LOG = "uji_stok.jsonl"
+SURVEY_PEERS = 40  # pembanding di uji lokasi: saran foto fisik yang kamu setujui
 MAX_GALLERY = 8  # gambar tambahan yang dilihat per item
 GALLERY_SIZE = 640
 GALLERY_MAX_AGE = 3600.0  # detik menunggu extension membuka halaman item
 GALLERY_VIEWS = {"depan", "samping", "serong_belakang", "belakang", "zoom", "kolase", "lain", "ragu"}
 MERCH_GALLERY_VIEWS = {"fisik_jelas", "fisik_kurang", "resmi", "ragu"}
+PHOTO_FOLDER = "C:/FOFIS/DB image/Yukinoshita"  # kolase dan foto figure, satu folder per item
+MAX_COLLAGE_PHOTOS = 12  # calon foto kolase yang dipilah sekali jalan
 # Catatan sebelum gambar lain merch bisa dicek (23 Des). Saran dengan catatan ini dinilai ulang sekali.
 OLD_OFFICIAL_NOTE = "masih gambar resmi, belum foto fisik"
+LOCATION_PENDING = "lokasi barang belum dicek"
 D2D_LAST_REPORT_KEY = "d2d_terakhir"
 
 BAD_MAIN = "Bad Main Image"
@@ -196,6 +211,7 @@ class Verdict:
     reasons: tuple[str, ...] = ()
     note: str = ""
     manual: bool = False  # Checked yang tetap harus disetujui pemilik, tidak boleh otomatis
+    locate: bool = False  # merch yang harus difoto ulang, tapi lokasi barangnya belum dibaca
 
 
 @dataclass(frozen=True)
@@ -218,6 +234,51 @@ class Gallery:
 
     views: tuple[str, ...]
     complete: bool
+
+
+# Toko tempat pemilik bisa memotret merch. Alpha belum tentu bisa, toko lain tidak bisa.
+PHOTO_SOURCES = ("SS", "OMEGA", "RPO BDE")
+MAYBE_SOURCES = ("ALPHA",)
+NO_PHOTO_SOURCES = ("DELTA", "LAMBDA", "BETA", "SIGMA", "GAMMA")
+# Uji 23 Des: stok 103 dari 105 halaman terbaca pas dengan TOTAL READY. False = lokasi tidak dibaca dan tidak dipakai.
+LOCATION_RULE = True
+
+
+@dataclass(frozen=True)
+class Stock:
+    """Tabel stok di halaman item: (toko, jumlah, rak). `complete` = jumlahnya sama dengan TOTAL READY."""
+
+    rows: tuple[tuple[str, int, str], ...] = ()
+    complete: bool = False
+
+    @property
+    def sources(self) -> list[str]:
+        return [source for source, quantity, _ in self.rows if quantity > 0]
+
+    @property
+    def photo(self) -> str:
+        """"bisa", "mungkin", "tidak", atau "" kalau stoknya tidak bisa dipastikan."""
+        if any(s in PHOTO_SOURCES for s in self.sources):
+            return "bisa"
+        if any(s in MAYBE_SOURCES for s in self.sources):
+            return "mungkin"
+        if self.complete and self.sources and all(s in NO_PHOTO_SOURCES for s in self.sources):
+            return "tidak"
+        return ""
+
+
+def parse_stock(raw: object) -> Stock:
+    """Stok dari extension. Baris yang bentuknya aneh membuat tabelnya dianggap tidak lengkap."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("rows"), list):
+        return Stock()
+    rows, clean = [], True
+    for row in raw["rows"][:30]:
+        source, quantity, rack = (row.get(k) for k in ("source", "qty", "rack")) if isinstance(row, dict) else (None,) * 3
+        if isinstance(source, str) and source.strip() and type(quantity) is int and quantity >= 0:
+            rows.append((source.strip().upper()[:30], quantity, rack.strip()[:30] if isinstance(rack, str) else ""))
+        else:
+            clean = False
+    return Stock(tuple(rows), clean and raw.get("total") == sum(quantity for _, quantity, _ in rows))
 
 
 class QuotaExhausted(Exception):
@@ -305,9 +366,10 @@ def parse_item(raw: object, any_category: bool = False) -> Optional[SkimItem]:
 def decide(
     item: SkimItem, seen: Optional[AnyObservation], facts: ImageFacts = ImageFacts(),
     gallery: Optional[Gallery] = None, name_issue: Optional[item_names.NameIssue] = None,
+    stock: Optional[Stock] = None,
 ) -> Verdict:
     """Terapkan standar Kyou pada hasil pengamatan, sesuai jenis kategorinya."""
-    return with_name_issue(_decide_image(item, seen, facts, gallery), name_issue)
+    return with_name_issue(_decide_image(item, seen, facts, gallery, stock), name_issue)
 
 
 def with_name_issue(verdict: Verdict, issue: Optional[item_names.NameIssue]) -> Verdict:
@@ -316,9 +378,9 @@ def with_name_issue(verdict: Verdict, issue: Optional[item_names.NameIssue]) -> 
         return verdict
     note = "; ".join(filter(None, (issue.note, verdict.note)))
     if not issue.sure:
-        return Verdict("ragu" if verdict.status == "checked" else verdict.status, verdict.reasons, note)
+        return replace(verdict, status="ragu" if verdict.status == "checked" else verdict.status, note=note)
     reasons = verdict.reasons if WRONG_NAME in verdict.reasons else (*verdict.reasons, WRONG_NAME)
-    return Verdict("revision", reasons, note)
+    return replace(verdict, status="revision", reasons=reasons, note=note)
 
 
 def needs_gallery(item: SkimItem, seen: Optional[AnyObservation], facts: ImageFacts) -> bool:
@@ -339,18 +401,21 @@ def needs_gallery(item: SkimItem, seen: Optional[AnyObservation], facts: ImageFa
 
 
 def _decide_image(
-    item: SkimItem, seen: Optional[AnyObservation], facts: ImageFacts, gallery: Optional[Gallery]
+    item: SkimItem, seen: Optional[AnyObservation], facts: ImageFacts, gallery: Optional[Gallery],
+    stock: Optional[Stock] = None,
 ) -> Verdict:
     if item.kind == "merch":
-        return decide_merch(item, seen if isinstance(seen, MerchObservation) else None, facts, gallery)
+        return decide_merch(item, seen if isinstance(seen, MerchObservation) else None, facts, gallery, stock)
     if item.kind == "mini":
         return decide_mini(item, seen if isinstance(seen, MiniObservation) else None, facts)
     return decide_figure(item, seen if isinstance(seen, Observation) else None, facts, gallery)
 
 
-def _finish(reasons: list[str], notes: list[str], unsure: bool, manual: bool = False) -> Verdict:
+def _finish(
+    reasons: list[str], notes: list[str], unsure: bool, manual: bool = False, locate: bool = False
+) -> Verdict:
     status = "revision" if reasons else "ragu" if unsure else "checked"
-    return Verdict(status, tuple(reasons), "; ".join(notes), manual)
+    return Verdict(status, tuple(reasons), "; ".join(notes), manual, locate)
 
 
 def volume_in_name(name: str) -> Optional[int]:
@@ -375,15 +440,17 @@ TRUSTED_STUDIO = ("keychain", "badge", "acrylic stand", "miscellaneous")
 
 def decide_merch(
     item: SkimItem, seen: Optional[MerchObservation], facts: ImageFacts = ImageFacts(),
-    gallery: Optional[Gallery] = None,
+    gallery: Optional[Gallery] = None, stock: Optional[Stock] = None,
 ) -> Verdict:
     """Merch ready stock: gambar utama harus foto fisik berlatar oranye studio.
 
     Kecuali foto fisiknya tidak menjelaskan isi item (misalnya set di dalam amplop): gambar resmi yang dipakai.
+    Yang harus difoto ulang dicek dulu lokasinya: di Alpha atau tidak terbaca jadi ragu, di toko lain tetap Revision.
+    `stock` None = halaman itemnya belum dibuka.
     """
     reasons: list[str] = [ONLY_ONE] if item.image_count == 1 else []
     notes: list[str] = []
-    unsure = manual = False
+    unsure = manual = locate = False
     if facts.bars:
         reasons.append(BAD_MAIN)
         notes.append("ada pita hitam di tepi")
@@ -391,7 +458,7 @@ def decide_merch(
         return _finish(reasons, notes + ["gambar utama gagal dinilai"], True)
 
     problems: list[str] = []
-    official = False
+    official = reshoot = False  # reshoot = foto fisiknya ada tapi harus diulang
     # Kertas studio kadang terfoto kemerahan. Dipercaya hanya kalau AI juga melihat latar studio.
     studio = facts.orange == "studio" or (facts.orange == "rata" and seen.latar == "oranye_studio")
     if seen.placeholder:
@@ -431,11 +498,13 @@ def decide_merch(
             notes.append(f"AI bilang latar {seen.latar}, tapi tepinya oranye studio")
         elif background_bad:
             label = {"oranye_kain": "latar kain/oranye redup", "meja": "latar meja", "lain": "latar bukan oranye"}
+            reshoot = True
             problems.append(label.get(seen.latar, "latar oranye redup"))
         elif seen.latar == "ragu":
             unsure = True
             notes.append("latar tidak jelas")
         if seen.kualitas == "jelek":
+            reshoot = True
             problems.append("foto gelap/kusam")
         elif seen.kualitas == "ragu":
             unsure = True
@@ -450,10 +519,22 @@ def decide_merch(
         notes.append(f"keyakinan rendah ({seen.keyakinan:.2f})")
         notes.extend(problems)
     else:
-        if official:
-            reasons.append(NEEDS_PHOTO)
-        if problems and BAD_MAIN not in reasons:
-            reasons.append(BAD_MAIN)
+        photo = "bisa" if not LOCATION_RULE else stock.photo if stock else ""
+        far = photo == "tidak" and (official or reshoot)
+        if far:
+            notes.append(f"barangnya cuma di {', '.join(stock.sources)}")
+        if not (official or reshoot) or photo == "bisa" or far and item.image_count > 1:
+            if official:
+                reasons.append(NEEDS_PHOTO)
+            if problems and BAD_MAIN not in reasons:
+                reasons.append(BAD_MAIN)
+        elif not far:  # di toko lain dan gambarnya cuma satu: cukup Image only 1
+            unsure, locate = True, stock is None
+            notes.append(
+                LOCATION_PENDING if stock is None
+                else f"belum tentu bisa difoto, barangnya di {', '.join(stock.sources)}" if photo == "mungkin"
+                else "stok tidak terbaca, cek lokasi barangnya sendiri"
+            )
         notes.extend(problems)
         # AI hanya membaca angka jilid di sampul, kode yang membandingkan.
         volume = volume_in_name(item.name) if "japanese manga" in item.category.lower() else None
@@ -468,7 +549,7 @@ def decide_merch(
             notes.append("nama tidak cocok")
     if seen.catatan.strip():
         notes.append(seen.catatan.strip()[:200])
-    return _finish(reasons, notes, unsure, manual)
+    return _finish(reasons, notes, unsure, manual, locate)
 
 
 def decide_mini(
@@ -882,6 +963,11 @@ class SkimStore:
                 CREATE TABLE IF NOT EXISTS dismissed (
                     item_id INTEGER PRIMARY KEY, created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS stocks (
+                    item_id INTEGER PRIMARY KEY, rows TEXT NOT NULL, complete INTEGER NOT NULL, at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS photo_done (item_id INTEGER PRIMARY KEY, at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS manual_checks (item_id INTEGER PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS requests (
                     id INTEGER PRIMARY KEY, day TEXT NOT NULL, model TEXT NOT NULL,
                     success INTEGER NOT NULL, items INTEGER NOT NULL,
@@ -915,7 +1001,7 @@ class SkimStore:
         """
         with self._connect() as db:
             row = db.execute(
-                "SELECT observation, note, item_id IN (SELECT item_id FROM labels UNION SELECT item_id FROM dismissed)"
+                "SELECT observation, note, reasons, item_id IN (SELECT item_id FROM stocks) AS located, item_id IN (SELECT item_id FROM labels UNION SELECT item_id FROM dismissed)"
                 " AS decided FROM predictions WHERE item_id=? AND image_url=? AND image_count=?"
                 " AND (version=? OR item_id IN (SELECT item_id FROM labels WHERE source!='sendiri'))",
                 (item.item_id, item.image_url, item.image_count, RULES_VERSION),
@@ -924,6 +1010,10 @@ class SkimStore:
             return False
         if item.kind == "merch" and item.image_count > 1 and not row["decided"] and OLD_OFFICIAL_NOTE in row["note"]:
             return False  # gambar lainnya belum pernah dicek
+        if LOCATION_RULE and item.kind == "merch" and not row["decided"] and not row["located"] and (
+            NEEDS_PHOTO in row["reasons"] or LOCATION_PENDING in row["note"]
+        ):
+            return False  # lokasi barangnya belum pernah dibaca
         # Mini figure sempat dinilai dengan aturan figure (21 Des). Nilai ulang dengan aturannya sendiri.
         return item.kind != "mini" or '"pose_kembar"' in (row["observation"] or "")
 
@@ -940,16 +1030,134 @@ class SkimStore:
                     RULES_VERSION,
                 ),
             )
+            self._set_manual(db, item.item_id, verdict)
+
+    @staticmethod
+    def _set_manual(db, item_id: int, verdict: Verdict) -> None:
+        """Checked yang harus disetujui dulu tidak dihitung sebagai bukti untuk Checked otomatis."""
+        if verdict.manual and verdict.status == "checked":
+            db.execute("INSERT OR IGNORE INTO manual_checks VALUES (?)", (item_id,))
+        else:
+            db.execute("DELETE FROM manual_checks WHERE item_id=?", (item_id,))
+
+    def save_stock(self, item_id: int, stock: Stock) -> None:
+        with self._connect() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO stocks VALUES (?,?,?,?)",
+                (item_id, json.dumps(stock.rows), int(stock.complete), _now()),
+            )
+
+    def _revision_rows(self) -> list[tuple[sqlite3.Row, list[str]]]:
+        """Item yang tandanya sekarang Revision, dengan alasannya."""
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT p.*, l.status AS label, l.reasons AS label_reasons, COALESCE(l.created_at, s.at) AS marked_at,"
+                " k.rows AS stock, k.complete, k.at AS stock_at, f.at AS done_at"
+                f" FROM predictions p {auto_mark.OWNER_JOINS} LEFT JOIN stocks k USING (item_id)"
+                f" LEFT JOIN photo_done f USING (item_id) WHERE {auto_mark.OWNER_MARK}='revision'"
+                " ORDER BY p.item_id DESC"
+            ).fetchall()
+        # Alasan yang benar-benar kamu pilih. Saran hanya dipakai kalau tandanya terbaca tanpa kode alasan.
+        return [
+            (r, [SITE_REASONS.get(c, c) for c in json.loads(r["label_reasons"])] if r["label"] == "revision" else json.loads(r["reasons"]))
+            for r in rows
+        ]
+
+    @staticmethod
+    def _revision_item(r: sqlite3.Row, reasons: list[str]) -> dict:
+        return {
+            "itemId": r["item_id"], "name": r["name"], "url": r["url"], "imageUrl": r["image_url"],
+            "imageCount": r["image_count"], "category": r["category"], "reasons": reasons,
+            # Ditandai Revision lagi setelah selesai = perlu dikerjakan lagi.
+            "done": bool(r["done_at"]) and r["done_at"] >= (r["marked_at"] or ""),
+        }
+
+    def figure_list(self) -> list[dict]:
+        """Figure bertanda Revision yang gambarnya kurang atau kolasenya perlu diganti."""
+        return [
+            self._revision_item(r, reasons) | {"note": r["note"] or ""}
+            for r, reasons in self._revision_rows()
+            if category_kind(r["category"]) in ("figure", "mini") and {ONLY_ONE, BAD_MAIN} & set(reasons)
+        ]
+
+    def photo_list(self) -> list[dict]:
+        """Merch bertanda Revision dengan alasan Perlu Foto Fisik, lengkap dengan lokasi barangnya."""
+        now, result = datetime.now(WIB), []
+        for r, reasons in self._revision_rows():
+            if NEEDS_PHOTO not in reasons or category_kind(r["category"]) != "merch":
+                continue
+            stock = Stock(tuple(map(tuple, json.loads(r["stock"] or "[]"))), bool(r["complete"]))
+            age = now - datetime.fromisoformat(r["stock_at"]) if r["stock_at"] else None
+            rackless = stock.photo == "bisa" and not any(rack for s, q, rack in stock.rows if s in PHOTO_SOURCES and q > 0)
+            result.append(self._revision_item(r, reasons) | {
+                "stock": [{"source": s, "qty": q, "rack": k} for s, q, k in stock.rows], "photo": stock.photo,
+                "stockAt": r["stock_at"],
+                "stale": age is None or not stock.photo or age > timedelta(days=STOCK_MAX_DAYS)
+                or rackless and age > timedelta(hours=RACK_RETRY_HOURS),
+            })
+        return result
+
+    def set_photo_done(self, item_id: int, done: bool) -> None:
+        with self._connect() as db:
+            if done:
+                db.execute("INSERT OR REPLACE INTO photo_done VALUES (?,?)", (item_id, _now()))
+            else:
+                db.execute("DELETE FROM photo_done WHERE item_id=?", (item_id,))
+
+    def survey_items(self) -> tuple[list[SkimItem], list[SkimItem]]:
+        """Saran Perlu Foto Fisik yang ternyata kamu tandai Checked atau tolak, dan pembanding yang kamu setujui."""
+        with self._connect() as db:
+            rows = db.execute(
+                f"SELECT p.*, {auto_mark.OWNER_MARK} AS mark FROM predictions p {auto_mark.OWNER_JOINS}"
+                " WHERE p.status='revision' AND p.reasons LIKE ? AND mark IS NOT NULL ORDER BY p.created_at DESC",
+                (f"%{NEEDS_PHOTO}%",),
+            ).fetchall()
+        make = lambda r: SkimItem(r["item_id"], r["name"], r["url"], r["image_url"], r["image_count"], r["category"])
+        return (
+            [make(r) for r in rows if r["mark"] != "revision"],
+            [make(r) for r in rows if r["mark"] == "revision"][:SURVEY_PEERS],
+        )
+
+    @property
+    def folder(self) -> Path:
+        return self._path.parent
+
+    def stock_state(self, item_id: int) -> str:
+        with self._connect() as db:
+            row = db.execute("SELECT rows, complete FROM stocks WHERE item_id=?", (item_id,)).fetchone()
+        return "" if row is None else "kosong" if row["rows"] == "[]" else "lengkap" if row["complete"] else "sebagian"
+
+    def survey_report(self) -> str:
+        """Hasil uji lokasi: di mana barangnya, untuk saran yang meleset dan yang kamu setujui."""
+        groups = json.loads(self.get_meta("survey") or "{}")
+        if not groups:
+            return ""
+        with self._connect() as db:
+            stocks = {
+                r["item_id"]: Stock(tuple(map(tuple, json.loads(r["rows"]))), bool(r["complete"]))
+                for r in db.execute("SELECT * FROM stocks")
+            }
+        lines = []
+        for key, label in (("meleset", "Saran yang meleset"), ("setuju", "Saran yang kamu setujui")):
+            ids = groups.get(key, [])
+            found = [stocks[n].photo for n in ids if n in stocks]
+            lines.append(
+                f"- {label}: {len(found)}/{len(ids)} terbaca. SS/Omega/RPO BDE {found.count('bisa')}, Alpha {found.count('mungkin')},"
+                f" toko lain {found.count('tidak')}, stok tidak jelas {found.count('')}"
+            )
+        return "**Uji lokasi barang:**\n" + "\n".join(lines) + "\n"
 
     def update_verdict(self, item: SkimItem, verdict: Verdict) -> None:
         """Perbarui saran setelah gambar lain dilihat. Saran yang sudah kamu putuskan tidak diubah."""
         with self._connect() as db:
-            db.execute(
+            changed = db.execute(
                 "UPDATE predictions SET status=?, reasons=?, note=? WHERE item_id=? AND image_url=?"
                 " AND item_id NOT IN (SELECT item_id FROM labels WHERE source!='sendiri')"
                 " AND item_id NOT IN (SELECT item_id FROM dismissed)",
                 (verdict.status, json.dumps(verdict.reasons), verdict.note, item.item_id, item.image_url),
-            )
+            ).rowcount
+            if changed:
+                self._set_manual(db, item.item_id, verdict)
 
     def item_names(self) -> list[str]:
         with self._connect() as db:
@@ -995,16 +1203,23 @@ class SkimStore:
                 " p.status, p.reasons, p.note, p.created_at AS judgedAt,"
                 " l.status AS mark, l.source AS markSource, l.created_at AS markedAt,"
                 " d.item_id IS NOT NULL AS dismissed, s.status AS siteMark,"
-                " a.state AS auto, a.note AS autoNote, a.reviewed AS autoReviewed"
+                " a.state AS auto, a.note AS autoNote, a.reviewed AS autoReviewed,"
+                " k.rows AS stock, k.complete AS stockComplete"
                 " FROM predictions p LEFT JOIN labels l USING (item_id)"
                 " LEFT JOIN dismissed d USING (item_id) LEFT JOIN site_marks s USING (item_id)"
-                " LEFT JOIN auto_marks a USING (item_id)"
+                " LEFT JOIN auto_marks a USING (item_id) LEFT JOIN stocks k USING (item_id)"
                 " ORDER BY p.created_at DESC, p.item_id LIMIT ?",
                 (limit,),
             ).fetchall()
-        return [
-            {**dict(r), "reasons": json.loads(r["reasons"]), "dismissed": bool(r["dismissed"])} for r in rows
-        ]
+        result = []
+        for r in rows:
+            entry = {**dict(r), "reasons": json.loads(r["reasons"]), "dismissed": bool(r["dismissed"])}
+            raw, complete = entry.pop("stock") or "[]", bool(entry.pop("stockComplete"))
+            stock = Stock(tuple(map(tuple, json.loads(raw))), complete) if LOCATION_RULE else Stock()
+            entry["stock"] = [{"source": s, "qty": q, "rack": k} for s, q, k in stock.rows]
+            entry["photo"] = stock.photo
+            result.append(entry)
+        return result
 
     def get_meta(self, key: str) -> str:
         with self._connect() as db:
@@ -1455,6 +1670,15 @@ class ImageJudge:
         )
         return views[1:] if views else None
 
+    async def sort_photos(self, name: str, image_url: str, photos: list[bytes]) -> Optional[list[dict]]:
+        """Isi, versi, dan letak kepala tiap calon foto kolase. None kalau gagal dilihat."""
+        main = (await self._read_images([image_url]))[0]
+        images = [data and shrink_image(data) for data in [main, *photos]]
+        if not all(images):
+            return None
+        parts = [types.Part.from_text(text=f"nama item: {name}"), *numbered_images(images)]
+        return parse_photos(await self._ask(COLLAGE_RULES_FILE, parts) or "", len(images))
+
     async def _read_images(self, urls: list[str]) -> list[Optional[bytes]]:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
             return list(await asyncio.gather(*(self._read_image(session, url) for url in urls)))
@@ -1603,6 +1827,27 @@ def parse_gallery(text: str, count: int, allowed: Iterable[str] = GALLERY_VIEWS)
     return [views[n] for n in range(1, count + 1)]
 
 
+def parse_photos(text: str, count: int) -> Optional[list[dict]]:
+    """Hasil pemilahan foto tanpa gambar 1 (pembanding dari kyou.id). None kalau tidak lengkap."""
+    views = parse_gallery(text, count)
+    if views is None:
+        return None
+    raw = {int(r["nomor"]): r for r in json.loads(text[text.find("[") : text.rfind("]") + 1])}
+
+    def percent(value: object, default: float) -> float:
+        return min(100.0, max(0.0, float(value))) / 100 if type(value) in (int, float) else default
+
+    return [
+        {
+            "view": views[n - 1],
+            "version": raw[n].get("versi") if raw[n].get("versi") in ("cocok", "beda") else "ragu",
+            "top": percent(raw[n].get("atas"), 0.0),
+            "center": percent(raw[n].get("tengah"), 0.5),
+        }
+        for n in range(2, count + 1)
+    ]
+
+
 def clean_gallery(raw: object, main_url: str) -> list[str]:
     """Alamat gambar dari extension: hanya CDN Kyou, tanpa gambar utama dan tanpa kembar."""
     found: dict[str, str] = {}
@@ -1666,6 +1911,7 @@ class SkimAgent:
     def __init__(self, store: SkimStore, judge: Judge, token: str) -> None:
         self.store = store
         self._judge = judge
+        self._shop = figure_shop.FigureShop()
         self._facts: dict[int, ImageFacts] = getattr(judge, "facts", {})
         self.mode = "bayangan"
         self.target_category = ""
@@ -1687,6 +1933,10 @@ class SkimAgent:
         # Figure yang menunggu extension membaca gambar lain di halaman itemnya.
         self._gallery: dict[int, tuple[float, SkimItem, AnyObservation, ImageFacts, Optional[item_names.NameIssue]]] = {}
         self._gallery_tasks: set[asyncio.Task] = set()
+        # Uji lokasi: hanya stoknya yang dibaca, saran dan tandanya tidak berubah.
+        self._survey: dict[int, SkimItem] = {}
+        self._survey_raw = False  # catat teks mentah tabelnya, hanya untuk uji lokasi
+        self._survey_problem = ""
         # Checked otomatis: "" mati, "uji" uji kering, "checked" benar-benar ditandai.
         self.auto = ""
         self.auto_message = ""
@@ -1764,6 +2014,37 @@ class SkimAgent:
 
     def clear_gallery(self) -> None:
         self._gallery.clear()
+        self._survey.clear()
+
+    def start_survey(self, sample: int = 0) -> int:
+        """Baca stok saran foto fisik yang sudah kamu putuskan. Mengembalikan jumlah halaman yang akan dibuka.
+
+        `sample` = hanya sekian item, dibagi rata antara yang kemarin kosong, terbaca sebagian, dan terbaca lengkap.
+        """
+        missed, agreed = self.store.survey_items()
+        if sample:
+            kinds: dict[object, list[int]] = {}
+            for item in (*missed, *agreed):
+                kinds.setdefault(self.store.stock_state(item.item_id), []).append(item.item_id)
+            turns = [n for group in itertools.zip_longest(*kinds.values()) for n in group if n is not None]
+            chosen = set(turns[:sample])
+            missed, agreed = ([i for i in group if i.item_id in chosen] for group in (missed, agreed))
+        (self.store.folder / SURVEY_LOG).unlink(missing_ok=True)
+        groups = {"meleset": [i.item_id for i in missed], "setuju": [i.item_id for i in agreed]}
+        self.store.set_meta("survey", json.dumps(groups))
+        self._survey = {item.item_id: item for item in (*missed, *agreed)}
+        self._survey_problem, self._survey_raw = "", True
+        return len(self._survey)
+
+    def start_locating(self) -> int:
+        """Baca lokasi barang di daftar foto yang belum terbaca atau sudah lama. Tandanya tidak berubah."""
+        if not self._survey:
+            self._survey = {
+                i["itemId"]: SkimItem(i["itemId"], i["name"], i["url"], i["imageUrl"], i["imageCount"], i["category"])
+                for i in self.store.photo_list() if i["stale"] and not i["done"]
+            }
+            self._survey_problem, self._survey_raw = "", False
+        return len(self._survey)
 
     # ---- Checked otomatis ----
     def stop_auto(self, message: str) -> int:
@@ -1871,7 +2152,15 @@ class SkimAgent:
             if time.monotonic() - since > GALLERY_MAX_AGE:
                 del self._gallery[item_id]
                 continue
-            return {"itemId": item_id, "url": item.url, "imageUrl": item.image_url, "imageCount": item.image_count}
+            return {
+                "itemId": item_id, "url": item.url, "imageUrl": item.image_url, "imageCount": item.image_count,
+                "stock": LOCATION_RULE and item.kind == "merch",
+            }
+        for item_id, item in self._survey.items():
+            return {
+                "itemId": item_id, "url": item.url, "imageUrl": item.image_url, "imageCount": item.image_count,
+                "stock": True, "survey": True,
+            }
         return None
 
     def status_text(self) -> str:
@@ -1883,6 +2172,9 @@ class SkimAgent:
             f"**Extension:** {'terhubung' if connected else 'belum terhubung'}\n"
             f"**Sesi ini:** {self.judged}/{self.accepted} dinilai, batas {self.limit}\n"
             + (f"**Berikutnya:** {', '.join(self.upcoming)}\n" if self.upcoming else "")
+            + (f"**Membaca lokasi barang:** {len(self._survey)} halaman lagi\n" if self._survey else "")
+            + (f"**Membaca lokasi barang:** {self._survey_problem}\n" if self._survey_problem else "")
+            + self.store.survey_report()
             +            f"**Request AI hari ini:** {self.store.requests_today()}\n"
             + "**Tandamu sejak laporan D2D terakhir:** {revision} Revision (Screening), {checked} Checked (Skim Image)".format(
                 **self.store.d2d_counts()
@@ -1897,7 +2189,7 @@ class SkimAgent:
 
     # ---- server lokal ----
     async def start(self) -> None:
-        app = web.Application(middlewares=[self._guard], client_max_size=512 * 1024)
+        app = web.Application(middlewares=[self._guard], client_max_size=16 * 1024 * 1024)
         app.router.add_get("/skim/status", self._handle_status)
         app.router.add_post("/skim/items", self._handle_items)
         app.router.add_post("/skim/label", self._handle_label)
@@ -1909,6 +2201,13 @@ class SkimAgent:
         app.router.add_post("/skim/gallery", self._handle_gallery)
         app.router.add_post("/skim/auto", self._handle_auto)
         app.router.add_post("/skim/review", self._handle_review)
+        app.router.add_get("/skim/revisi", self._handle_revisi)
+        app.router.add_get("/skim/figures", self._handle_figures)
+        app.router.add_post("/skim/sortPhotos", self._handle_sort_photos)
+        app.router.add_post("/skim/shop", self._handle_shop)
+        app.router.add_post("/skim/savePhoto", self._handle_save_photo)
+        app.router.add_post("/skim/photoDone", self._handle_photo_done)
+        app.router.add_post("/skim/locate", self._handle_locate)
         # Antrean dari sebelum bot mati tidak dilanjutkan diam-diam.
         self.auto_marks.cancel("bot dimulai ulang")
         self._runner = web.AppRunner(app, access_log=None)
@@ -2011,10 +2310,32 @@ class SkimAgent:
         if type(item_id) is not int:
             return web.json_response({"error": "itemId tidak valid"}, status=400)
         waiting = self._gallery.pop(item_id, None)
+        if payload.get("stopSurvey") is True:
+            self._survey.clear()
+        elif item_id in self._survey and "stock" in payload and not isinstance(payload.get("raw"), dict):
+            self._survey.clear()
+            self._survey_problem = "berhenti, extension di Chrome masih versi lama. Muat ulang extension, lalu ulangi."
+        elif self._survey.pop(item_id, None) and not waiting and "stock" in payload:
+            found = parse_stock(payload.get("stock"))
+            if found.rows or self.store.stock_state(item_id) in ("", "kosong"):
+                self.store.save_stock(item_id, found)  # hasil kosong tidak menimpa stok yang pernah terbaca
+            # Teks mentah tabelnya, untuk memperbaiki pembacanya. Hanya disimpan di PC ini.
+            if self._survey_raw:
+                with (self.store.folder / SURVEY_LOG).open("a", encoding="utf-8") as log:
+                    seen = {k: payload.get(k) for k in ("itemId", "stock", "raw")}
+                    log.write(json.dumps(seen, ensure_ascii=False)[:60000] + "\n")
         if waiting:
-            urls = clean_gallery(payload.get("images"), waiting[1].image_url)
-            if urls:
-                task = asyncio.create_task(self._judge_gallery(urls, *waiting[1:]))
+            item = waiting[1]
+            urls = clean_gallery(payload.get("images"), item.image_url)
+            if item.kind == "merch":
+                stock = parse_stock(payload.get("stock"))
+                if "stock" in payload:  # halamannya sempat dibaca, jadi tidak perlu dibuka lagi
+                    self.store.save_stock(item_id, stock)
+                work = self._judge_merch_gallery(urls, *waiting[1:], stock)
+            else:
+                work = self._judge_gallery(urls, *waiting[1:]) if urls else None
+            if work:
+                task = asyncio.create_task(work)
                 self._gallery_tasks.add(task)
                 task.add_done_callback(self._gallery_tasks.discard)
             else:
@@ -2025,8 +2346,6 @@ class SkimAgent:
         self, urls: list[str], item: SkimItem, seen: AnyObservation, facts: ImageFacts,
         issue: Optional[item_names.NameIssue],
     ) -> None:
-        if item.kind == "merch":
-            return await self._judge_merch_gallery(urls, item, seen, facts, issue)
         try:
             result = await self._judge.view_gallery(urls[:MAX_GALLERY], item.image_url, seen.kolase)
         except Exception as error:
@@ -2057,20 +2376,23 @@ class SkimAgent:
 
     async def _judge_merch_gallery(
         self, urls: list[str], item: SkimItem, seen: AnyObservation, facts: ImageFacts,
-        issue: Optional[item_names.NameIssue],
+        issue: Optional[item_names.NameIssue], stock: Stock,
     ) -> None:
-        try:
-            views = await self._judge.view_merch_gallery(urls[:MAX_GALLERY], item)
-        except Exception as error:
-            print(f"[SKIM] gambar lain #{item.item_id} gagal dinilai: {type(error).__name__}")
-            return
-        if not views:
-            return
-        print(f"[SKIM] gambar lain #{item.item_id}: {', '.join(views)}")
-        complete = len(views) >= item.image_count - 1 and "ragu" not in views
-        if complete or "fisik_jelas" in views:
-            # Tidak pernah Checked otomatis: cukup jelas atau tidaknya sebuah foto tetap kamu yang putuskan.
-            self.store.update_verdict(item, decide(item, seen, facts, Gallery(tuple(views), complete), issue))
+        """Gambar lain dan lokasi barang. Yang gagal dilihat tidak ditebak: hasilnya ragu atau saran tanpa gambar lain."""
+        gallery = None
+        if urls and needs_gallery(item, seen, facts):
+            try:
+                views = await self._judge.view_merch_gallery(urls[:MAX_GALLERY], item)
+            except Exception as error:
+                print(f"[SKIM] gambar lain #{item.item_id} gagal dinilai: {type(error).__name__}")
+                views = None
+            if views:
+                print(f"[SKIM] gambar lain #{item.item_id}: {', '.join(views)}")
+                complete = len(views) >= item.image_count - 1 and "ragu" not in views
+                if complete or "fisik_jelas" in views:
+                    gallery = Gallery(tuple(views), complete)
+        # Tidak pernah Checked otomatis: cukup jelas atau tidaknya sebuah foto tetap kamu yang putuskan.
+        self.store.update_verdict(item, decide(item, seen, facts, gallery, issue, stock))
 
     def _learn(self, raw_items: list) -> None:
         """Mode belajar: simpan kartu yang sudah ditandai, tanpa AI dan tanpa saran."""
@@ -2110,6 +2432,74 @@ class SkimAgent:
         if type(item_id) is not int:
             return web.json_response({"error": "itemId tidak valid"}, status=400)
         self.store.set_dismissed(item_id, payload.get("dismissed") is not False)
+        return web.json_response(self._state())
+
+    async def _handle_revisi(self, request: web.Request) -> web.Response:
+        """Isi halaman Mode Revisi."""
+        return web.json_response(
+            {"items": self.store.photo_list(), "reading": len(self._survey), "problem": self._survey_problem}
+        )
+
+    async def _handle_figures(self, request: web.Request) -> web.Response:
+        """Isi halaman Kolase figure."""
+        return web.json_response({"items": self.store.figure_list()})
+
+    async def _handle_save_photo(self, request: web.Request) -> web.Response:
+        """Simpan kolase ("kolase") atau satu foto (nomornya) ke folder item."""
+        payload = await _read_json(request)
+        item_id, name = payload.get("itemId"), payload.get("name")
+        try:
+            data = base64.b64decode(payload.get("data"), validate=True)
+        except (ValueError, TypeError):
+            data = b""
+        valid = type(item_id) is int and item_id > 0 and isinstance(name, str) and re.fullmatch(r"kolase|[1-9]\d{0,2}", name)
+        if not valid or not data.startswith(b"\xff\xd8\xff"):
+            return web.json_response({"error": "foto tidak valid"}, status=400)
+        folder = photo_folder()
+        try:
+            saved = await asyncio.to_thread(save_photo, folder / str(item_id), f"{item_id}-{name}", data)
+        except OSError as error:
+            return web.json_response({"problem": f"folder {folder} tidak bisa ditulis ({type(error).__name__})"})
+        return web.json_response({"folder": str(saved.parent)})
+
+    async def _handle_shop(self, request: web.Request) -> web.Response:
+        """Pencarian produk (words) atau foto satu produk (path) di Otakumode."""
+        payload = await _read_json(request)
+        words, path = payload.get("words"), payload.get("path")
+        try:
+            if isinstance(path, str):
+                return web.json_response({"photos": await self._shop.photos(path)})
+            if isinstance(words, str) and 0 < len(words.strip()) <= 200:
+                return web.json_response({"products": await self._shop.search(words.strip())})
+        except figure_shop.ShopError as error:
+            return web.json_response({"problem": str(error)})
+        return web.json_response({"error": "kata pencarian tidak valid"}, status=400)
+
+    async def _handle_sort_photos(self, request: web.Request) -> web.Response:
+        payload = await _read_json(request)
+        item = next((i for i in self.store.figure_list() if i["itemId"] == payload.get("itemId")), None)
+        raw = payload.get("photos")
+        if item is None or not isinstance(raw, list) or not 0 < len(raw) <= MAX_COLLAGE_PHOTOS:
+            return web.json_response({"error": "item atau foto tidak valid"}, status=400)
+        try:
+            photos = [base64.b64decode(data, validate=True) for data in raw]
+        except (ValueError, TypeError):
+            return web.json_response({"error": "foto tidak valid"}, status=400)
+        return web.json_response({"photos": await self._judge.sort_photos(item["name"], item["imageUrl"], photos)})
+
+    async def _handle_photo_done(self, request: web.Request) -> web.Response:
+        payload = await _read_json(request)
+        item_id = payload.get("itemId")
+        if type(item_id) is not int or type(payload.get("done")) is not bool:
+            return web.json_response({"error": "itemId tidak valid"}, status=400)
+        self.store.set_photo_done(item_id, payload["done"])
+        return web.json_response(self._state())
+
+    async def _handle_locate(self, request: web.Request) -> web.Response:
+        if (await _read_json(request)).get("stop") is True:
+            self._survey.clear()
+        else:
+            self.start_locating()
         return web.json_response(self._state())
 
     async def _handle_dashboard(self, request: web.Request) -> web.Response:
@@ -2254,14 +2644,34 @@ class SkimAgent:
             issue = await self._name_issue(item)
             verdict = decide(item, observation, facts, None, issue)
             self.store.save_prediction(item, verdict, observation, model)
-            if hasattr(self._judge, "view_gallery") and needs_gallery(item, observation, facts):
-                # Checked otomatis menunggu gambar lain selesai dilihat.
+            if hasattr(self._judge, "view_gallery") and (verdict.locate or needs_gallery(item, observation, facts)):
+                # Checked otomatis menunggu gambar lain dan lokasi barangnya selesai dilihat.
                 self._gallery[item.item_id] = (time.monotonic(), item, observation, facts, issue)
             else:
                 self._consider_auto(item, verdict)
         self.judged += len(batch)
         if self.active:
             self.message = "menunggu kartu berikutnya"
+
+
+def photo_folder() -> Path:
+    """Dibaca saat dipakai, karena .env dimuat bot sesudah modul ini diimpor."""
+    return Path(os.getenv("YUKINOSHITA_PHOTO_DIR", "").strip() or PHOTO_FOLDER)
+
+
+def save_photo(folder: Path, stem: str, data: bytes) -> Path:
+    """File lama tidak pernah ditimpa. Isi yang sama persis tidak disimpan dua kali."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for number in itertools.count(1):
+        path = folder / (f"{stem}.jpg" if number == 1 else f"{stem} ({number}).jpg")
+        try:
+            with path.open("xb") as file:
+                file.write(data)
+            return path
+        except FileExistsError:
+            if path.read_bytes() == data:
+                return path
+    raise AssertionError("tidak pernah sampai sini")
 
 
 async def _read_json(request: web.Request) -> dict:

@@ -12,6 +12,9 @@ from yukinoshita_bot import skim_agent as skim
 
 from tests.test_skim_agent import card, merch_seen, observation
 
+SS_STOCK = {"rows": [{"source": "SS", "qty": 1, "rack": "1A-05"}, {"source": "BETA", "qty": 2, "rack": ""}], "total": 3}
+FAR_STOCK = {"rows": [{"source": "DELTA", "qty": 2, "rack": "1B-3"}], "total": 2}
+
 
 class Judge:
     engine = "haiku"
@@ -41,6 +44,9 @@ class Judge:
 
 class AutoMarkTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
+        rule = patch.object(skim, "LOCATION_RULE", True)
+        rule.start()
+        self.addCleanup(rule.stop)
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.store = skim.SkimStore(Path(self.tmp.name) / "s.db")
         self.judge, self.second = Judge(), Judge()
@@ -102,7 +108,7 @@ class AutoMarkTests(unittest.IsolatedAsyncioTestCase):
         await self.skim({"item_id": 1}, auto="")
         await self.post(self.agent._handle_auto, {"itemId": 1, "ok": True, "mark": "revision"})
         row = next(r for r in self.store.history() if r["itemId"] == 1)
-        self.assertEqual((row["status"], row["siteMark"], row["mark"], row["auto"]), ("revision", "revision", None, None))
+        self.assertEqual((row["status"], row["siteMark"], row["mark"], row["auto"]), ("ragu", "revision", None, None))
         await self.post(self.agent._handle_auto, {"itemId": 1, "ok": True, "mark": "lain"})
         self.assertEqual(self.store.history()[0]["siteMark"], "revision")
 
@@ -277,9 +283,10 @@ class AutoMarkTests(unittest.IsolatedAsyncioTestCase):
         self.judge.answers = {n: {"foto": "resmi", "latar": "lain"} for n in range(1, 8)}
         self.judge.orange = "bukan"
         await self.skim(*({"item_id": n} for n in range(1, 6)), {"item_id": 6, "imageCount": 1})
-        self.assertEqual(set(self.agent._gallery), set(answers))
-        for number in answers:
-            await self.post(self.agent._handle_gallery, {"itemId": number, "images": images})
+        self.assertEqual(set(self.agent._gallery), {*answers, 6})  # yang gambarnya satu dibuka untuk melihat stoknya
+        self.assertTrue(self.agent._state()["gallery"]["stock"])
+        for number in (*answers, 6):
+            await self.post(self.agent._handle_gallery, {"itemId": number, "images": images, "stock": SS_STOCK})
         await asyncio.gather(*self.agent._gallery_tasks)
         rows = {r["itemId"]: r for r in self.store.history()}
         both = [skim.NEEDS_PHOTO, skim.BAD_MAIN]
@@ -287,6 +294,8 @@ class AutoMarkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((rows[2]["status"], rows[2]["reasons"]), ("revision", [skim.BAD_MAIN]))
         self.assertEqual((rows[3]["reasons"], rows[4]["reasons"], rows[5]["reasons"]), (both, both, both))
         self.assertIn("belum dicek", rows[4]["note"])
+        self.assertEqual(rows[6]["reasons"], [skim.ONLY_ONE, *both])
+        self.assertEqual((rows[3]["photo"], rows[3]["stock"][0]), ("bisa", {"source": "SS", "qty": 1, "rack": "1A-05"}))
         # Tidak pernah ikut Checked otomatis.
         self.assertEqual({r["auto"] for r in rows.values()}, {None})
 
@@ -300,6 +309,111 @@ class AutoMarkTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.store.has_prediction(make(3, imageCount=1)))
         self.store.save_prediction(make(1), skim.Verdict("revision", (), "masih gambar resmi, gambar lain belum dicek"), None, "uji")
         self.assertTrue(self.store.has_prediction(make(1)))
+
+    async def test_item_in_another_store_is_still_revision(self) -> None:
+        self.judge.view_gallery = None
+        self.judge.answers = {n: {"latar": "oranye_kain"} for n in (1, 2, 3)}
+        self.judge.orange = "redup"
+        cards = [{"item_id": n} for n in (1, 2, 3)]
+        await self.skim(*cards)
+        self.assertEqual({r["status"] for r in self.store.history()}, {"ragu"})
+        await self.post(self.agent._handle_gallery, {"itemId": 1, "images": [], "stock": FAR_STOCK})
+        await self.post(self.agent._handle_gallery, {"itemId": 2, "images": [], "stock": None})
+        await self.post(self.agent._handle_gallery, {"itemId": 3, "images": []})  # halamannya gagal dibuka
+        await asyncio.gather(*self.agent._gallery_tasks)
+        rows = {r["itemId"]: r for r in self.store.history()}
+        self.assertEqual((rows[1]["status"], rows[1]["photo"], rows[1]["auto"]), ("revision", "tidak", None))
+        self.assertIn("cuma di DELTA", rows[1]["note"])
+        self.assertEqual([rows[n]["status"] for n in (2, 3)], ["ragu", "ragu"])
+        self.assertIn("stok tidak terbaca", rows[2]["note"])
+
+    async def test_photo_list_for_revision_mode(self) -> None:
+        make = lambda n, c="Badge": skim.parse_item(card(category=c, item_id=n))
+        official = skim.Verdict("revision", (skim.NEEDS_PHOTO, skim.BAD_MAIN), "")
+        for n in range(1, 8):
+            self.store.save_prediction(make(n, "Prize Figure" if n == 6 else "Badge"), official, None, "uji")
+        mark = lambda n, *codes: self.store.save_label(n, "revision", list(codes), at="2026-12-24T09:00:00+07:00")
+        for n in (1, 2, 3, 6):
+            mark(n, "physical_photo", "front_image")
+        mark(4, "front_image")  # alasannya bukan foto fisik
+        self.agent.auto_marks.set_site_mark(5, "revision")  # tanpa kode alasan: ikut sarannya
+        self.store.save_stock(1, skim.parse_stock(SS_STOCK))
+        self.store.save_stock(2, skim.parse_stock(FAR_STOCK))
+        rows = {r["itemId"]: r for r in self.store.photo_list()}
+        self.assertEqual({n: (r["photo"], r["stale"]) for n, r in rows.items()},
+                         {1: ("bisa", False), 2: ("tidak", False), 3: ("", True), 5: ("", True)})  # 7 belum ditandai
+        self.assertEqual(rows[1]["reasons"], ["Perlu Foto Fisik", "Bad Main Image"])
+        self.assertEqual(rows[1]["stock"][0]["rack"], "1A-05")
+
+        await self.post(self.agent._handle_photo_done, {"itemId": 1, "done": True})
+        await self.post(self.agent._handle_photo_done, {"itemId": 5, "done": True})
+        done = lambda: {r["itemId"] for r in self.store.photo_list() if r["done"]}
+        self.assertEqual(done(), {1, 5})
+        self.store.save_label(1, "revision", ["physical_photo"], at="2099-01-01T00:00:00+07:00")
+        self.assertEqual(done(), {5})  # ditandai Revision lagi: perlu difoto lagi
+        await self.post(self.agent._handle_photo_done, {"itemId": 5, "done": False})
+        self.assertEqual(done(), set())
+        self.assertIn("error", await self.post(self.agent._handle_photo_done, {"itemId": "x", "done": True}))
+
+        before = [(r["itemId"], r["status"], r["mark"], r["note"]) for r in self.store.history()]
+        state = await self.post(self.agent._handle_locate, {})
+        self.assertTrue(state["gallery"]["survey"])
+        self.assertEqual(set(self.agent._survey), {3, 5})
+        await self.post(self.agent._handle_gallery, {"itemId": 3, "images": [], "stock": SS_STOCK, "raw": {}})
+        self.assertEqual({r["itemId"]: r["photo"] for r in self.store.photo_list()}[3], "bisa")
+        self.assertFalse((Path(self.tmp.name) / skim.SURVEY_LOG).exists())  # teks mentah hanya untuk uji
+        await self.post(self.agent._handle_locate, {"stop": True})
+        self.assertIsNone(self.agent._state()["gallery"])
+        self.assertEqual(before, [(r["itemId"], r["status"], r["mark"], r["note"]) for r in self.store.history()])
+        self.store.save_stock(1, skim.parse_stock({"rows": [{"source": "SS", "qty": 1, "rack": ""}], "total": 1}))
+        with patch.object(skim, "RACK_RETRY_HOURS", 0):
+            self.assertTrue({r["itemId"]: r["stale"] for r in self.store.photo_list()}[1])  # raknya dicoba lagi
+
+    async def test_location_survey_only_reads_stock(self) -> None:
+        make = lambda n: skim.parse_item(card(category="Badge", item_id=n))
+        old = skim.Verdict("revision", (skim.NEEDS_PHOTO, skim.BAD_MAIN), "masih gambar resmi")
+        for n in (1, 2, 3, 4):
+            self.store.save_prediction(make(n), old, None, "uji")
+        self.agent.auto_marks.set_site_mark(1, "checked")
+        await self.post(self.agent._handle_dismiss, {"itemId": 2, "dismissed": True})
+        await self.post(self.agent._handle_label, {"itemId": 3, "status": "revision", "reasons": ["Bad Main Image"]})
+        before = [(r["itemId"], r["status"], r["reasons"], r["note"], r["mark"]) for r in self.store.history()]
+        self.assertEqual(self.agent.start_survey(), 3)  # nomor 4 belum kamu putuskan
+        for n, place in ((1, FAR_STOCK), (2, None), (3, SS_STOCK)):
+            wanted = self.agent._state()["gallery"]
+            self.assertTrue(wanted["survey"])
+            self.assertIn(wanted["itemId"], (1, 2, 3))
+            await self.post(self.agent._handle_gallery, {"itemId": n, "images": [], "stock": place, "raw": {"tables": [["SOURCE"]]}})
+        self.assertIsNone(self.agent._state()["gallery"])
+        log = (Path(self.tmp.name) / skim.SURVEY_LOG).read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.loads(line)["raw"]["tables"] for line in log], [[["SOURCE"]]] * 3)
+        after = [(r["itemId"], r["status"], r["reasons"], r["note"], r["mark"]) for r in self.store.history()]
+        self.assertEqual(before, after)
+        text = self.agent.status_text()
+        self.assertIn("meleset: 2/2 terbaca. SS/Omega/RPO BDE 0, Alpha 0, toko lain 1, stok tidak jelas 1", text)
+        self.assertIn("setujui: 1/1 terbaca. SS/Omega/RPO BDE 1", text)
+        self.agent.start_survey()
+        await self.post(self.agent._handle_gallery, {"itemId": 1, "images": [], "stock": None})
+        self.assertIsNone(self.agent._state()["gallery"])
+        self.assertIn("extension di Chrome masih versi lama", self.agent.status_text())
+        self.agent.start_survey()
+        await self.post(self.agent._handle_gallery, {"itemId": 1, "images": [], "stock": None, "raw": {}})
+        self.assertEqual(self.store.stock_state(1), "lengkap")
+        self.assertEqual(self.agent.start_survey(2), 2)
+        self.assertEqual({self.store.stock_state(n) for n in self.agent._survey}, {"kosong", "lengkap"})  # satu dari tiap jenis
+        await self.post(self.agent._handle_gallery, {"itemId": 0, "images": [], "stopSurvey": True})
+        self.assertIsNone(self.agent._state()["gallery"])
+
+    async def test_old_reshoot_suggestions_get_their_location(self) -> None:
+        make = lambda n: skim.parse_item(card(category="Keychain", item_id=n))
+        old = skim.Verdict("revision", (skim.NEEDS_PHOTO, skim.BAD_MAIN), "masih gambar resmi, tidak ada foto fisik di gambar lain")
+        for n in (1, 2, 3):
+            self.store.save_prediction(make(n), old, None, "uji")
+        self.store.save_stock(2, skim.parse_stock(SS_STOCK))
+        await self.post(self.agent._handle_label, {"itemId": 3, "status": "revision", "reasons": ["Bad Main Image"]})
+        self.assertEqual([self.store.has_prediction(make(n)) for n in (1, 2, 3)], [False, True, True])
+        self.store.save_prediction(make(1), skim.Verdict("ragu", (), skim.LOCATION_PENDING), None, "uji")
+        self.assertFalse(self.store.has_prediction(make(1)))
 
     async def test_unreviewed_marks_do_not_raise_accuracy(self) -> None:
         await self.skim({"item_id": 1}, {"item_id": 2}, {"item_id": 3})

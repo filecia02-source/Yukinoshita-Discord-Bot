@@ -1,14 +1,31 @@
 {
   "manifest_version": 3,
-  "name": "Yukinoshita Skim",
-  "version": "0.14.4",
-  "description": "Saran skim kyou.id dari Yukinoshita. Hanya menandai setelah kamu menyetujui.",
+  "name": "Yukinoshita",
+  "version": "0.19.0",
+  "description": "Saran skim, daftar foto, dan kolase figure untuk kyou.id. Hanya menandai setelah kamu menyetujui.",
   "minimum_chrome_version": "111",
   "host_permissions": [
-    "http://127.0.0.1:48631/*"
+    "http://127.0.0.1:48631/*",
+    "https://kyoucdn.id/*",
+    "https://resize.cdn.otakumode.com/*",
+    "https://*.myfigurecollection.net/*",
+    "https://*.hpoi.net/*",
+    "https://*.hpoi.net.cn/*",
+    "https://*.entertainmentearth.com/*",
+    "https://*.bigbadtoystore.com/*"
   ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "action": {
-    "default_title": "Riwayat skim Yukinoshita"
+    "default_title": "Riwayat skim Yukinoshita",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
   },
   "background": {
     "service_worker": "background.js"
@@ -38,7 +55,8 @@
         "https://kyou.id/items/*"
       ],
       "js": [
-        "gallery.js"
+        "gallery.js",
+        "ambil.js"
       ],
       "run_at": "document_idle"
     },
@@ -50,10 +68,32 @@
         "dashboard.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.myfigurecollection.net/*",
+        "https://*.hpoi.net/*",
+        "https://otakumode.com/*",
+        "https://*.entertainmentearth.com/*",
+        "https://*.bigbadtoystore.com/*",
+        "https://*.goodsmile.com/*",
+        "https://segaplaza.jp/*",
+        "https://bsp-prize.jp/*",
+        "https://*.taito.co.jp/*",
+        "https://*.kotobukiya.co.jp/*"
+      ],
+      "js": [
+        "ambil.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
   "permissions": [
     "alarms",
-    "storage"
+    "storage",
+    "unlimitedStorage"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
   ]
 }

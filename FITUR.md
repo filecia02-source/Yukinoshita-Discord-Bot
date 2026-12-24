@@ -38,6 +38,8 @@ Yukinoshita membuka halaman kategori di kyou.id, memeriksa gambar utama tiap ite
 - **Gambar lain ikut dicek:**
   - Figure: kalau kolasenya belum punya foto belakang.
   - Merch: kalau gambar utamanya masih gambar resmi.
+- **Lokasi barang merch:** item yang perlu difoto dicek dulu lokasinya. Kalau adanya di Alpha, hasilnya ragu.
+  Toko dan raknya tampil di halaman riwayat, dan bisa disaring dengan **Bisa difoto**.
 - **Typo judul seri** dicek di semua kategori, misalnya "Jujutsu Kaizen" yang seharusnya "Jujutsu Kaisen".
 - **Ragu:** item yang tidak yakin dinilai tidak diberi saran. Sebabnya ditulis, dan kamu yang memutuskan.
 
@@ -60,6 +62,21 @@ Yukinoshita membuka halaman kategori di kyou.id, memeriksa gambar utama tiap ite
   antreannya.
 - **Batalkan tolak:** saran yang sudah ditolak bisa dikembalikan.
 - **Revision tidak pernah ditandai tanpa persetujuanmu.**
+
+### Mode Revisi
+
+- Halaman terpisah berisi merch bertanda Revision yang perlu foto fisik, urut per rak.
+- Tab **Bisa difoto** (SS, Omega, RPO BDE), **Alpha**, **Toko lain**, **Lokasi belum jelas**, dan **Sudah difoto**.
+- **Baca lokasi** membaca stok item yang lokasinya belum tercatat, tanpa mengubah tandanya.
+
+### Kolase figure
+
+- Mencari foto figure di Otakumode, atau mengambilnya lewat tombol **Ambil foto dari halaman ini** di MyFigureCollection, Hpoi,
+  Entertainment Earth, BigBadToyStore, dan situs resmi pabrik.
+- AI memilah foto zoom, depan, dan belakang, lalu memberi tanda kalau versinya terlihat beda.
+- Kolase tiga panel tersusun otomatis. Fotonya bisa diganti, digeser, dan diperbesar sebelum diunduh.
+- Garis pembatasnya bisa putih atau hitam, dan semua foto figure bisa diunduh sekaligus ke `C:/FOFIS/DB image/Yukinoshita`.
+- Upload ke kyou.id tetap dilakukan sendiri.
 
 ## 3. Checked otomatis
 

@@ -14,6 +14,8 @@ Semuanya sudah ada di `.gitignore`. Jangan upload lewat web GitHub, karena cara 
 - Extension tidak pernah menandai Revision tanpa persetujuan. Checked otomatis bawaannya mati, hanya dinyalakan pemilik
   bot per sesi, dibatasi 300 item per hari, dan berhenti setelah 3 kali gagal atau satu item dinyatakan salah.
 - Item yang sudah punya tanda selalu dilewati, dan persetujuan massal berhenti di kegagalan pertama. Password kyou.id tidak pernah disimpan; yang dipakai sesi login di Chrome.
+- Di situs toko figure, extension hanya mengambil alamat foto setelah tombol **Ambil foto dari halaman ini** ditekan. Bot hanya
+  mencari otomatis di Otakumode, dengan jeda antar permintaan. Situs yang menolak akses otomatis tidak diakali.
 - Di `team.kyou.id`, extension hanya membaca teks halaman Image Review. Yang disimpan cuma angka KPI
   dan daftar barang Arrival yang belum dipilah, di PC ini.
 - Untuk figure yang butuh dicek, extension membuka halaman itemnya di tab belakang jendela Yukinoshita, satu per satu,

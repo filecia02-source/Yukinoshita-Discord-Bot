@@ -1,4 +1,3 @@
-const $ = (id) => document.getElementById(id);
 const list = $("list");
 const count = $("count");
 const search = $("search");
@@ -24,18 +23,6 @@ const dropped = new Map(); // itemId -> alasan yang kamu buang sebelum menyetuju
 const chosenReasons = new Map(); // itemId ragu -> alasan Revision yang kamu pilih sendiri
 // Nama alasan harus sama persis dengan jendela alasan di kyou.id.
 const REASONS = ["Bad Main Image", "Perlu Foto Fisik", "Image only 1", "Wrong Item Name"];
-
-const node = (tag, className, text) => {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text !== undefined) element.textContent = text;
-  return element;
-};
-const send = async (route, extra) => {
-  const reply = await chrome.runtime.sendMessage({ route, ...extra });
-  if (!reply?.ok) throw new Error(reply?.error || "tidak ada jawaban");
-  return reply.state;
-};
 
 // Saran Revision dan Checked sama-sama menunggu persetujuanmu. Ragu ditandai sendiri.
 // Yang sudah punya tanda di kyou.id (termasuk_lama) atau sedang antre otomatis tidak perlu disetujui.
@@ -113,24 +100,6 @@ const TABS = [
   { key: "semua", label: "Semua", match: () => true, title: "Semua item yang pernah dinilai", text: "Terbaru di atas. Yang masuk selagi halaman terbuka ada di urutan akhir." },
 ];
 const currentTab = () => TABS.find((t) => t.key === tab) || TABS[0];
-
-// Ikon garis sederhana, tanpa data dari luar.
-const ICON = {
-  image:
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>',
-  open:
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3h7v7M10 14 21 3M21 14v7H3V3h7"/></svg>',
-};
-const iconLink = (svg, href, title) => {
-  const a = node("a", "icon");
-  a.innerHTML = svg;
-  a.href = href;
-  a.target = "_blank";
-  a.rel = "noreferrer";
-  a.title = title;
-  a.setAttribute("aria-label", title);
-  return a;
-};
 
 async function approve(chosen) {
   const ready = chosen.filter((i) => needsApproval(i) && !busy(i) && (i.status === "checked" || reasonsFor(i).length));
@@ -322,6 +291,8 @@ function card(i) {
   if (i.category) meta.append(node("span", "chip cat", i.category));
   if (i.imageCount) meta.append(node("span", "", `${i.imageCount} gambar`));
   body.append(name, meta, reasonChips(i));
+  const place = stockLine(i);
+  if (place) body.append(place);
   if (i.note) body.append(node("div", "note", `“${i.note}”`));
 
   const mine = node("div", "mine");
@@ -369,6 +340,7 @@ const FILTERS = [
   { el: $("fCategory"), all: "Semua kategori", values: (i) => [i.category || "Tanpa kategori"] },
   { el: $("fDay"), all: "Semua tanggal", values: (i) => [i.judgedAt.slice(0, 10)], newestFirst: true },
   { el: $("fReason"), all: "Semua alasan", values: (i) => i.reasons },
+  { el: $("fPhoto"), all: "Semua lokasi", values: (i) => (PHOTO[i.photo] ? [PHOTO[i.photo]] : []) },
 ];
 const passes = (i) => FILTERS.every((f) => !f.el.value || f.values(i).includes(f.el.value));
 
@@ -402,6 +374,8 @@ function render() {
     const rank = (i) => (needsReview(i) ? (i.autoSample ? 0 : 1) : 2);
     visible.sort((a, b) => rank(a) - rank(b));
   }
+  // Daftar foto: urut rak, supaya barangnya bisa diambil sekali jalan.
+  if ($("fPhoto").value === PHOTO.bisa) visible.sort(compareShelf);
   const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   page = Math.min(page, pages - 1);
   const shown = visible.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);

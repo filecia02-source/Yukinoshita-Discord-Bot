@@ -9,12 +9,17 @@
   <body>
     <header class="top">
       <div class="brand">
-        <span class="logo">Y</span>
+        <img class="logo" src="icons/icon128.png" alt="" />
         <div>
           <h1>Riwayat skim Yukinoshita</h1>
           <p class="sub">Semua item yang sudah dinilai. Revision selalu menunggu persetujuanmu. Checked juga, kecuali kamu menyalakan Checked otomatis.</p>
         </div>
       </div>
+      <nav class="pages" aria-label="Halaman">
+        <a href="riwayat.html" aria-current="page">Riwayat skim</a>
+        <a href="revisi.html">Mode Revisi</a>
+        <a href="figure.html">Kolase figure</a>
+      </nav>
       <div class="legend" aria-label="Arti warna">
         <span class="chip revision">Revision</span><span>perlu diperbaiki</span>
         <span class="chip checked">Checked</span><span>gambar sudah benar</span>
@@ -30,6 +35,7 @@
         <select id="fCategory" aria-label="Saring kategori"></select>
         <select id="fDay" aria-label="Saring tanggal dinilai"></select>
         <select id="fReason" aria-label="Saring alasan"></select>
+        <select id="fPhoto" aria-label="Saring lokasi barang"></select>
         <button id="fClear" type="button" class="btn small">Hapus saringan</button>
         <div class="spacer"></div>
         <label class="pickall" id="pickAllWrap"><input id="pickAll" type="checkbox" /> Pilih semua di halaman ini</label>
@@ -50,6 +56,7 @@
       </div>
       <main id="list" class="grid"></main>
     </section>
+    <script src="umum.js"></script>
     <script src="riwayat.js"></script>
   </body>
 </html>

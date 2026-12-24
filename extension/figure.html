@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Kolase figure Yukinoshita</title>
+    <link rel="stylesheet" href="riwayat.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <img class="logo" src="icons/icon128.png" alt="" />
+        <div>
+          <h1>Kolase figure</h1>
+          <p class="sub">Figure bertanda Revision yang gambarnya kurang atau kolasenya perlu diganti.</p>
+        </div>
+      </div>
+      <nav class="pages" aria-label="Halaman">
+        <a href="riwayat.html">Riwayat skim</a>
+        <a href="revisi.html">Mode Revisi</a>
+        <a href="figure.html" aria-current="page">Kolase figure</a>
+      </nav>
+    </header>
+
+    <div id="listView">
+      <nav id="tabs" class="tabs" role="tablist"></nav>
+      <section class="panel">
+        <div class="toolbar">
+          <input id="search" type="search" placeholder="Cari nama atau item ID" aria-label="Cari nama atau item ID" />
+          <span id="count" role="status"></span>
+        </div>
+        <div class="info"><strong id="infoTitle"></strong><p id="infoText"></p></div>
+        <main id="list" class="grid"></main>
+      </section>
+    </div>
+
+    <section id="workView" class="panel" hidden>
+      <div class="toolbar">
+        <button id="back" type="button" class="btn">← Daftar figure</button>
+        <a id="itemName" class="name" target="_blank" rel="noreferrer"></a>
+        <div class="spacer"></div>
+        <button id="done" type="button" class="btn"></button>
+      </div>
+      <div class="work">
+        <div class="side">
+          <h2>Gambar di kyou.id sekarang</h2>
+          <img id="current" alt="Gambar utama item di kyou.id" />
+          <p id="itemNote" class="note"></p>
+          <h2>1. Cari foto</h2>
+          <form id="shopForm" class="row">
+            <input id="shopWords" type="search" aria-label="Kata pencarian di Otakumode" />
+            <button type="submit" class="btn primary">Cari di Otakumode</button>
+          </form>
+          <p id="shopStatus" class="soft" role="status"></p>
+          <div id="shopResults" class="results"></div>
+          <p class="soft">Tidak ketemu? Buka halaman produknya di salah satu situs ini, lalu tekan <b>Ambil foto dari halaman ini</b> di pojok kanan bawah.</p>
+          <div id="links" class="links"></div>
+          <label class="btn file">Tambah foto dari PC<input id="files" type="file" accept="image/*" multiple /></label>
+        </div>
+        <div class="side">
+          <h2>2. Pilih foto untuk panel <span id="panelName"></span></h2>
+          <p id="photoStatus" class="soft" role="status"></p>
+          <button id="allow" type="button" class="btn primary" hidden></button>
+          <div class="row">
+            <button id="arrange" type="button" class="btn grow">Pilah dan susun otomatis</button>
+            <button id="saveAll" type="button" class="btn grow">Unduh semua foto</button>
+          </div>
+          <div id="photos" class="photos"></div>
+        </div>
+        <div class="side">
+          <h2>3. Atur kolase</h2>
+          <canvas id="canvas" width="1200" height="1200" tabindex="0" aria-label="Kolase. Klik panel untuk memilih, geser untuk memindahkan foto."></canvas>
+          <label class="row">Perbesar <input id="zoom" type="range" min="1" max="4" step="0.01" /></label>
+          <div class="row" role="radiogroup" aria-label="Warna garis kolase">
+            Garis
+            <label class="swatch"><input type="radio" name="line" value="#ffffff" checked /><i style="background: #fff"></i>Putih</label>
+            <label class="swatch"><input type="radio" name="line" value="#000000" /><i style="background: #000"></i>Hitam</label>
+          </div>
+          <p class="soft">Klik panel untuk memilihnya, geser fotonya dengan mouse atau tombol panah.</p>
+          <p id="verdict" role="status"></p>
+          <button id="download" type="button" class="btn primary">Unduh kolase</button>
+        </div>
+      </div>
+    </section>
+    <script src="umum.js"></script>
+    <script src="kolase.js"></script>
+    <script src="figure.js"></script>
+  </body>
+</html>

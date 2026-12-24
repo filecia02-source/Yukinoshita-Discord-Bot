@@ -1,5 +1,5 @@
 // Satu-satunya bagian yang bicara dengan bot di PC ini.
-const ROUTES = { status: "GET", items: "POST", label: "POST", suggestions: "POST", history: "GET", stop: "POST", dismiss: "POST", dashboard: "POST", gallery: "POST", auto: "POST", review: "POST" };
+const ROUTES = { status: "GET", items: "POST", label: "POST", suggestions: "POST", history: "GET", stop: "POST", dismiss: "POST", dashboard: "POST", gallery: "POST", auto: "POST", review: "POST", revisi: "GET", photoDone: "POST", locate: "POST", figures: "GET" };
 const BOT_TAB_KEY = "botTab"; // { sessionId, tabId }
 let config;
 let opening = null;
@@ -23,6 +23,7 @@ async function callBot(route, body) {
     ensureBotTab(state).catch(() => {});
     ensureGallery(state.gallery).catch(() => {});
   }
+  if (route === "locate" && state.gallery) ensureGallery(state.gallery).catch(() => {});
   if (route === "status" || route === "auto") ensureAuto(state.autoMark).catch(() => {});
   return state;
 }
@@ -50,7 +51,7 @@ async function ensureBotTab(state) {
   return opening;
 }
 
-// ---- Tab galeri: membuka halaman item figure di belakang tab Yukinoshita, satu per satu, untuk membaca gambar lainnya ----
+// ---- Tab galeri: membuka halaman item di belakang tab Yukinoshita, satu per satu, untuk membaca gambar lain dan stoknya ----
 const GALLERY_KEY = "galeri"; // { tabId, itemId, imageUrl, imageCount, at }
 const GALLERY_TIMEOUT = 40000;
 const readGallery = async () => (await chrome.storage.session.get(GALLERY_KEY))[GALLERY_KEY] || null;
@@ -73,7 +74,7 @@ const ensureGallery = (wanted) =>
     }
     if (!wanted) return current && closeGallery(current);
     if (!/^https:\/\/kyou\.id\/items\/\d+/.test(wanted.url)) return;
-    const job = { itemId: wanted.itemId, imageUrl: wanted.imageUrl, imageCount: wanted.imageCount, at: Date.now() };
+    const job = { itemId: wanted.itemId, imageUrl: wanted.imageUrl, imageCount: wanted.imageCount, stock: wanted.stock === true, survey: wanted.survey === true, at: Date.now() };
     if (current) {
       await chrome.storage.session.set({ [GALLERY_KEY]: { ...job, tabId: current.tabId } });
       const reused = await chrome.tabs.update(current.tabId, { url: wanted.url }).catch(() => null);
@@ -81,25 +82,36 @@ const ensureGallery = (wanted) =>
     }
     const known = await readBotTab();
     const host = known?.tabId ? await chrome.tabs.get(known.tabId).catch(() => null) : null;
-    if (!host) return; // jendela Yukinoshita sudah kamu tutup
-    const tab = await chrome.tabs.create({ windowId: host.windowId, url: "about:blank", active: false });
+    if (!host && !job.survey) return; // jendela Yukinoshita sudah kamu tutup
+    // Uji lokasi berjalan tanpa sesi skim, jadi jendelanya dibuka sendiri.
+    const tab = host
+      ? await chrome.tabs.create({ windowId: host.windowId, url: "about:blank", active: false })
+      : (await chrome.windows.create({ url: "about:blank", focused: false, state: "normal" })).tabs[0];
     await chrome.storage.session.set({ [GALLERY_KEY]: { ...job, tabId: tab.id } });
     await chrome.tabs.update(tab.id, { url: wanted.url });
   });
 
-const finishGallery = (tabId, itemId, images) =>
+const finishGallery = (tabId, itemId, images, stock, raw) =>
   galleryStep(async () => {
     const current = await readGallery();
     if (current?.tabId !== tabId || current.itemId !== itemId) return;
-    await callBot("gallery", { itemId, images: Array.isArray(images) ? images.map(String).slice(0, 40) : [] });
-    await chrome.storage.session.set({ [GALLERY_KEY]: { tabId } });
+    const state = await callBot("gallery", {
+      itemId,
+      images: Array.isArray(images) ? images.map(String).slice(0, 40) : [],
+      ...(stock === undefined ? {} : { stock, raw }),
+    });
+    await chrome.storage.session.set({ [GALLERY_KEY]: { tabId, survey: current.survey } });
+    // Langsung ke halaman berikutnya, tidak menunggu pengecekan 30 detik. Kalau habis, tabnya ditutup giliran berikutnya.
+    if (state.gallery) ensureGallery(state.gallery).catch(() => {});
   });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   const gallery = await readGallery();
   if (gallery?.tabId === tabId) {
     await chrome.storage.session.remove(GALLERY_KEY);
-    if (gallery.itemId) callBot("gallery", { itemId: gallery.itemId, images: [] }).catch(() => {});
+    // Menutup jendela uji lokasi = berhenti.
+    if (gallery.itemId || gallery.survey)
+      callBot("gallery", { itemId: gallery.itemId || 0, images: [], stopSurvey: gallery.survey === true }).catch(() => {});
   } else if (gallery && (await readBotTab())?.tabId === tabId) await closeGallery(gallery);
   const worker = await readWorker();
   if (worker?.tabId === tabId) {
@@ -281,6 +293,21 @@ const finishJob = (itemId, ok, message, siteMark = "") =>
     .then((auto) => auto && reportAuto(auto).catch(() => {}))
     .then(() => setTimeout(nextJob, 800));
 
+const MAX_FIGURE_PHOTOS = 60;
+const takePhotos = (message, sender) =>
+  locked(async () => {
+    const { kolaseAktif } = await chrome.storage.local.get("kolaseAktif");
+    if (!kolaseAktif || kolaseAktif.itemId !== message.itemId) throw new Error("itemnya sudah ditutup");
+    const key = `foto:${kolaseAktif.itemId}`;
+    const photos = (await chrome.storage.local.get(key))[key] || [];
+    const known = new Set(photos.map((p) => p.url));
+    const urls = (Array.isArray(message.urls) ? message.urls : []).filter((url) => typeof url === "string" && url.startsWith("https://") && url.length < 1000 && !known.has(url));
+    const added = [...new Set(urls)].slice(0, MAX_FIGURE_PHOTOS - photos.length);
+    const title = String(message.title || "").slice(0, 200);
+    await chrome.storage.local.set({ [key]: [...photos, ...added.map((url) => ({ url, page: sender.tab?.url || sender.url, title }))] });
+    return { added: added.length };
+  });
+
 const openHistory = () => chrome.tabs.create({ url: chrome.runtime.getURL("riwayat.html") });
 chrome.action.onClicked.addListener(openHistory);
 
@@ -315,8 +342,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.route === "galleryDone") {
-    finishGallery(sender.tab?.id, message.itemId, message.images).catch(() => {});
+    finishGallery(sender.tab?.id, message.itemId, message.images, message.stock, message.raw).catch(() => {});
     return void sendResponse({ ok: true, state: {} });
+  }
+  if (message?.route === "takePhotos") {
+    // Dari tombol "Ambil foto dari halaman ini": hanya untuk item yang sedang kamu kerjakan di Kolase figure.
+    takePhotos(message, sender).then(
+      (state) => sendResponse({ ok: true, state }),
+      (error) => sendResponse({ ok: false, error: String(error.message || error) }),
+    );
+    return true;
   }
   if (message?.route === "approve") {
     // Hanya dari halaman riwayat extension, bukan dari halaman web.
@@ -343,6 +378,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (!Object.hasOwn(ROUTES, message?.route) || ["gallery", "auto"].includes(message.route)) return;
+  // Hanya dari halaman Mode Revisi, bukan dari halaman web.
+  if (["photoDone", "locate"].includes(message.route) && !sender.url?.startsWith(chrome.runtime.getURL(""))) return;
   (message.route === "label" ? sendMark(message.body) : callBot(message.route, message.body)).then(
     (state) => sendResponse({ ok: true, state }),
     (error) => sendResponse({ ok: false, error: String(error.message || error) }),

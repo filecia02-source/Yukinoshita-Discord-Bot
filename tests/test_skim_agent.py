@@ -438,10 +438,23 @@ def merch_seen(**changes) -> skim.MerchObservation:
     return skim.MerchObservation(**{**values, **changes})
 
 
+def stock(*rows, total=None) -> skim.Stock:
+    raw = [{"source": s, "qty": q, "rack": r} for s, q, r in rows]
+    return skim.parse_stock({"rows": raw, "total": sum(r["qty"] for r in raw) if total is None else total})
+
+
+IN_SS = stock(("SS", 1, "1A-05"), ("BETA", 2, "1A-ML2"))
+
+
 class MerchTests(unittest.TestCase):
-    def verdict(self, orange: str = "studio", count: int = 3, **changes) -> skim.Verdict:
+    def setUp(self) -> None:
+        rule = patch.object(skim, "LOCATION_RULE", True)
+        rule.start()
+        self.addCleanup(rule.stop)
+
+    def verdict(self, orange: str = "studio", count: int = 3, place=IN_SS, **changes) -> skim.Verdict:
         item = skim.parse_item(card(imageCount=count, category="Keychain"))
-        return skim.decide(item, merch_seen(**changes), skim.ImageFacts(orange=orange))
+        return skim.decide(item, merch_seen(**changes), skim.ImageFacts(orange=orange), stock=place)
 
     def test_category_kinds(self) -> None:
         self.assertEqual(skim.category_kind("Keychain"), "merch")
@@ -536,11 +549,60 @@ class MerchTests(unittest.TestCase):
                 self.assertIn("tidak oranye terang", result.note)
         for category in ("Japanese Manga", "Plush"):
             self.assertEqual(verdict(category).status, "ragu", category)
-        self.assertEqual(verdict("Badge", latar="oranye_kain").reasons, (skim.BAD_MAIN,))
+        self.assertEqual(verdict("Badge", latar="oranye_kain").status, "ragu")  # lokasinya belum dicek
         self.assertEqual(verdict("Badge", count=1).reasons, (skim.ONLY_ONE,))
         self.assertEqual(verdict("Badge", keyakinan=0.3).status, "ragu")
         self.assertEqual(verdict("Badge", kualitas="ragu").status, "ragu")
         self.assertFalse(verdict("Badge", orange="studio").manual)
+
+    def test_stock_table_is_read_carefully(self) -> None:
+        self.assertEqual((IN_SS.photo, IN_SS.complete), ("bisa", True))
+        self.assertEqual(stock(("omega", 1, "")).photo, "bisa")
+        self.assertEqual(stock(("ALPHA", 1, ""), ("BETA", 1, "")).photo, "mungkin")
+        self.assertEqual(stock(("DELTA", 1, ""), ("LAMBDA", 2, "")).photo, "tidak")
+        self.assertEqual(stock(("SS", 0, "1A-05"), ("BETA", 2, "")).photo, "tidak")  # stok SS habis
+        self.assertEqual(stock(("BETA", 2, ""), total=5).photo, "")  # ada baris yang tidak terbaca
+        self.assertEqual(stock(("SS", 1, ""), total=5).photo, "bisa")
+        self.assertEqual(stock(("GAMMA", 1, ""), ("SIGMA", 2, "")).photo, "tidak")
+        self.assertEqual(stock(("RPO BDE", 1, ""), ("DELTA", 1, "")).photo, "bisa")
+        self.assertEqual(stock(("TOKO BARU", 1, "")).photo, "")
+        for bad in (None, {}, {"rows": "x"}, {"rows": [None], "total": 0}, {"rows": [{"source": "BETA", "qty": "2"}], "total": 2}):
+            self.assertEqual(skim.parse_stock(bad).photo, "")
+
+    def test_location_rule_is_off_until_the_reader_is_proven(self) -> None:
+        with patch.object(skim, "LOCATION_RULE", False):
+            for place in (None, skim.Stock(), stock(("DELTA", 1, ""))):
+                verdict = self.verdict(orange="bukan", foto="resmi", latar="lain", place=place)
+                self.assertEqual((verdict.status, verdict.reasons), ("revision", (skim.NEEDS_PHOTO, skim.BAD_MAIN)))
+                self.assertFalse(verdict.locate)
+
+    def test_reshoot_depends_on_where_the_item_is(self) -> None:
+        far, maybe, unread = stock(("DELTA", 1, ""), ("BETA", 2, "")), stock(("ALPHA", 1, "")), skim.Stock()
+        seen_all = skim.Gallery(("resmi", "resmi"), True)
+        item = lambda n: skim.parse_item(card(imageCount=n, category="Badge"))
+        official = dict(foto="resmi", latar="lain")
+        cloth = dict(latar="oranye_kain")
+
+        def verdict(place, count=3, gallery=seen_all, **changes):
+            return skim.decide(item(count), merch_seen(**changes), skim.ImageFacts(orange="bukan"), gallery, stock=place)
+
+        for changes in (official, cloth):
+            result = verdict(far, **changes)  # tetap Revision, dengan alasan yang sama seperti di SS
+            self.assertEqual((result.status, result.reasons), ("revision", verdict(IN_SS, **changes).reasons))
+            self.assertIn("DELTA, BETA", result.note)
+            for place in (maybe, unread, None):
+                self.assertEqual(verdict(place, **changes).status, "ragu")
+            for place in (far, maybe, unread, None):  # gambarnya cuma satu: alasannya hanya itu
+                self.assertEqual(verdict(place, 1, None, **changes).reasons, (skim.ONLY_ONE,))
+        self.assertEqual(verdict(IN_SS, **official).reasons, (skim.NEEDS_PHOTO, skim.BAD_MAIN))
+        self.assertEqual(verdict(IN_SS, **cloth).reasons, (skim.BAD_MAIN,))
+        # Foto fisiknya sudah ada di gambar lain: tidak perlu difoto, jadi lokasinya tidak berpengaruh.
+        ready = skim.Gallery(("fisik_jelas", "resmi"), True)
+        self.assertEqual(verdict(far, gallery=ready, **official).reasons, (skim.BAD_MAIN,))
+        self.assertEqual(verdict(far, **official, nama="tidak").reasons, (skim.NEEDS_PHOTO, skim.BAD_MAIN, skim.WRONG_NAME))
+        self.assertNotIn("DELTA", verdict(far).note)  # fotonya sudah bagus: lokasinya tidak disebut
+        self.assertTrue(verdict(None, **official).locate)
+        self.assertFalse(verdict(unread, **official).locate)
 
     def test_figure_observation_for_merch_is_unsure(self) -> None:
         item = skim.parse_item(card(category="Badge"))

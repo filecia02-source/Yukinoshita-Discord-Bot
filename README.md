@@ -5,7 +5,7 @@
 <p align="center">Bot Discord dan extension Chrome untuk pekerjaan DB Image di Kyou:<br>skim gambar produk kyou.id, progress KPI, dan laporan D2D.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-164%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 164 passing">
+  <img src="https://img.shields.io/badge/Tests-182%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 182 passing">
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
   <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
   <img src="https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3">
@@ -58,6 +58,48 @@ Item yang disetujui ditandai di kyou.id oleh Yukinoshita, satu per satu.
 Item ragu tidak diberi saran. Sebabnya ditulis di kartu, dan staf yang memilih Checked atau Revision.
 
 ![Tab Ragu dengan sebab keraguan di tiap kartu](docs/6-ragu.png)
+
+### Lokasi barang
+
+Merch yang perlu foto ulang hanya bisa difoto kalau barangnya ada di toko yang terjangkau. Yukinoshita membaca tabel stok di
+halaman item, lalu menulis toko, rak, dan jumlahnya di kartu riwayat.
+
+![Kartu riwayat dengan toko, rak, dan jumlah stok](docs/11-lokasi-barang.png)
+
+### Mode Revisi
+
+Halaman terpisah di extension, dibuka dari tombol **Mode Revisi** di halaman riwayat. Isinya merch bertanda Revision dengan
+alasan Perlu Foto Fisik.
+
+![Daftar barang yang perlu difoto, urut per rak](docs/12-mode-revisi.png)
+
+- **Bisa difoto:** barang yang ada di SS, Omega, atau RPO BDE, diurutkan per rak supaya bisa diambil sekali jalan.
+- **Alpha, Toko lain, dan Lokasi belum jelas** dipisah di tab sendiri.
+- **Baca lokasi** membuka halaman item yang lokasinya belum terbaca atau sudah lebih dari 7 hari, hanya untuk membaca stoknya.
+- **Sudah difoto** hanya catatan di Yukinoshita. Tanda di kyou.id tidak berubah.
+
+### Kolase figure
+
+Halaman untuk figure bertanda Revision yang gambarnya cuma satu atau gambar utamanya perlu diganti. Hasilnya kolase tiga
+panel: zoom di kiri, depan di kanan atas, belakang di kanan bawah.
+
+![Halaman Kolase figure dengan foto yang sudah dipilah dan disusun](docs/13-kolase-figure.png)
+
+1. **Cari foto.** Yukinoshita mencari di Otakumode. Kalau tidak ada, buka halaman produknya di MyFigureCollection, Hpoi,
+   Entertainment Earth, BigBadToyStore, atau situs resmi pabriknya, lalu tekan **Ambil foto dari halaman ini**. Foto dari PC
+   juga bisa ditambahkan.
+2. **Pilah.** AI mengenali foto zoom, depan, dan belakang, lalu membandingkan versinya dengan gambar di kyou.id. Foto yang
+   versinya terlihat beda tidak dipasang otomatis.
+3. **Atur.** Foto di tiap panel bisa diganti, digeser, dan diperbesar, dan garis pembatasnya bisa putih atau hitam. Setelah
+   lengkap, unduh dan upload sendiri ke kyou.id. **Unduh semua foto** menyimpan semua fotonya sekaligus.
+
+![Tombol Ambil foto dari halaman ini di halaman produk](docs/14-ambil-foto.png)
+
+Hasil unduhan masuk ke `C:/FOFIS/DB image/Yukinoshita`, satu folder per item ID. Tempatnya bisa diganti lewat
+`YUKINOSHITA_PHOTO_DIR` di `.env`. File lama tidak pernah ditimpa.
+
+Tidak ada foto buatan AI. Kalau ada sudut yang belum ketemu, kolasenya ditulis belum lengkap dan belum bisa diunduh. Foto
+milik penjual atau kolektor tidak dicari.
 
 ### Checked otomatis
 
@@ -139,7 +181,18 @@ Checked, tapi selalu menunggu persetujuan.
 | --- | --- |
 | Ada foto fisik yang jelas | **Revision**, foto itu yang seharusnya jadi gambar utama |
 | Foto fisiknya tidak menjelaskan isi item, misalnya set di dalam amplop | **Checked**, tapi selalu menunggu persetujuan |
-| Tidak ada foto fisik | **Revision**, perlu difoto |
+| Tidak ada foto fisik | Tergantung lokasi barangnya, lihat di bawah |
+
+- Item yang perlu difoto, termasuk foto yang latarnya kain atau redup, dinilai dari toko tempat stoknya berada:
+
+| Stok ada di | Hasil |
+| --- | --- |
+| SS, Omega, atau RPO BDE | **Revision**, bisa difoto |
+| Alpha, tanpa toko di atas | **Ragu**, belum tentu bisa difoto |
+| Hanya Delta, Lambda, Beta, Sigma, atau Gamma | **Revision**, tapi belum bisa difoto. Kalau gambarnya cuma satu, alasannya hanya Image only 1 |
+| Toko lain, atau stoknya tidak terbaca | **Ragu** |
+
+- Lokasi dan raknya tampil di kartu riwayat, misalnya `SS 1A-05 ×1`. Saringan **Bisa difoto** mengurutkannya per rak.
 
 ### Japanese Manga
 
@@ -205,6 +258,7 @@ Dibandingkan dengan tanda staf, memakai Claude Haiku:
 | `/skim aksi:Riwayat` | Lihat hasil. Persetujuan lewat ikon extension |
 | `/skim aksi:Status` | Lihat perkembangan sesi dan uji kering |
 | `/skim aksi:Laporan` | Lihat akurasi dibanding tanda staf |
+| `/skim aksi:Uji lokasi barang` | Uji pembacaan stok, tanpa mengubah saran atau tanda |
 | `/skim aksi:Stop` | Hentikan sesi dan antrean Checked otomatis |
 
 Opsi untuk `aksi:Mulai`:
@@ -297,7 +351,7 @@ docs/                Gambar README
 - Extension memakai sesi login di Chrome. Password tidak disimpan.
 - Token dan data kerja hanya ada di PC (`.env`, `bot_config.json`, `data/`, `extension/config.local.json`) dan
   dikecualikan dari Git.
-- Gambar item dikirim ke Claude atau Gemini untuk dinilai. Saat mengobrol, ringkasan data skim ikut dikirim.
+- Gambar item dan calon foto kolase dikirim ke Claude atau Gemini untuk dinilai. Saat mengobrol, ringkasan data skim ikut dikirim.
 
 Detailnya di [SECURITY.md](SECURITY.md). Panduan mengubah kode ada di [CONTRIBUTING.md](CONTRIBUTING.md).
 Lisensi [MIT](LICENSE).

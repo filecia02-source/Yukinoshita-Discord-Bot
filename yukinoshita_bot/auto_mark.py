@@ -136,7 +136,9 @@ class AutoMarks:
         """
         with self._store._connect() as db:
             rows = db.execute(
-                f"SELECT p.status, {OWNER_MARK} AS mark FROM predictions p {OWNER_JOINS}"
+                # Checked yang wajib disetujui dulu tidak pernah ditandai otomatis, jadi bukan kesalahan.
+                "SELECT CASE WHEN p.item_id IN (SELECT item_id FROM manual_checks) THEN 'manual' ELSE p.status END AS status,"
+                f" {OWNER_MARK} AS mark FROM predictions p {OWNER_JOINS}"
                 " WHERE p.category=:c AND mark='revision' AND p.model="
                 "(SELECT model FROM predictions WHERE category=:c ORDER BY created_at DESC LIMIT 1)"
                 " ORDER BY MAX(COALESCE(l.created_at, ''), COALESCE(s.at, '')) DESC, p.status!='checked'",

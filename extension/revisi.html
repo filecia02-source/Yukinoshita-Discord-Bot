@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Mode Revisi Yukinoshita</title>
+    <link rel="stylesheet" href="riwayat.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <img class="logo" src="icons/icon128.png" alt="" />
+        <div>
+          <h1>Mode Revisi</h1>
+          <p class="sub">Merch bertanda Revision yang perlu foto fisik, urut per rak.</p>
+        </div>
+      </div>
+      <nav class="pages" aria-label="Halaman">
+        <a href="riwayat.html">Riwayat skim</a>
+        <a href="revisi.html" aria-current="page">Mode Revisi</a>
+        <a href="figure.html">Kolase figure</a>
+      </nav>
+    </header>
+
+    <nav id="tabs" class="tabs" role="tablist"></nav>
+
+    <section class="panel">
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="Cari nama, item ID, atau rak" aria-label="Cari nama, item ID, atau rak" />
+        <select id="fCategory" aria-label="Saring kategori"></select>
+        <span id="count" role="status"></span>
+        <div class="spacer"></div>
+        <button id="locate" type="button" class="btn primary"></button>
+        <button id="copy" type="button" class="btn">Salin item ID</button>
+      </div>
+      <div class="info">
+        <strong id="infoTitle"></strong>
+        <span id="live" class="live" role="status"></span>
+        <p id="infoText"></p>
+      </div>
+      <main id="list"></main>
+    </section>
+    <script src="umum.js"></script>
+    <script src="revisi.js"></script>
+  </body>
+</html>

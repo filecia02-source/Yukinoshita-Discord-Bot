@@ -5540,6 +5540,8 @@ def start_group(
         app_commands.Choice(name="Status", value="status"),
         app_commands.Choice(name="Laporan", value="laporan"),
         app_commands.Choice(name="Riwayat", value="riwayat"),
+        app_commands.Choice(name="Uji lokasi barang", value="lokasi"),
+        app_commands.Choice(name="Uji lokasi barang (18 item)", value="lokasi_kecil"),
     ],
     mode=[
         app_commands.Choice(name="Saran", value="saran"),
@@ -5660,6 +5662,17 @@ async def slash_skim(
             file = discord.File(io.BytesIO(table.encode("utf-8-sig")), filename="riwayat_skim.csv")
             await interaction.response.send_message(text[:1990], file=file, ephemeral=True)
             return
+    elif aksi.value in ("lokasi", "lokasi_kecil"):
+        if agent.active:
+            text = "Masih ada sesi skim yang jalan. Tunggu selesai atau `/skim aksi:Stop` dulu."
+        elif total := agent.start_survey(18 if aksi.value == "lokasi_kecil" else 0):
+            text = (
+                f"**Uji lokasi barang:** membuka {total} halaman item satu per satu di jendela Chrome baru, hanya membaca stoknya. "
+                "Saran dan tanda tidak berubah. Jangan di-minimize, tutup jendelanya kalau mau berhenti. "
+                "Hasilnya di `/skim aksi:Status`."
+            )
+        else:
+            text = "Belum ada saran Perlu Foto Fisik yang sudah kamu putuskan."
     elif aksi.value == "laporan":
         text = skim_agent.build_report(agent.store)
     else:
