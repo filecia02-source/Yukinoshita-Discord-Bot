@@ -66,6 +66,7 @@ class RakTests(unittest.IsolatedAsyncioTestCase):
         # Batas Discord: 10 embed, 6000 huruf per pesan, 5 baris komponen.
         self.assertEqual(len(message["embeds"]), 10)
         self.assertLess(sum(map(len, message["embeds"])), 6000)
+        self.assertIn("https://team.kyou.id/items/1/images", message["embeds"][0].description)
         self.assertTrue(view.back.disabled)
         view.to_components()
 

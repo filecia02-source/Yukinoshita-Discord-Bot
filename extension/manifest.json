@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Yukinoshita",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "description": "Saran skim, daftar foto, dan kolase figure untuk kyou.id. Hanya menandai setelah kamu menyetujui.",
   "minimum_chrome_version": "111",
   "host_permissions": [
@@ -22,7 +22,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "Riwayat skim Yukinoshita",
+    "default_title": "Yukinoshita",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png"

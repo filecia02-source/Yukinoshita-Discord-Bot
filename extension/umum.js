@@ -1,4 +1,4 @@
-// Dipakai bersama oleh halaman riwayat dan Mode Revisi.
+// Dipakai bersama oleh halaman Screening dan Revisi.
 const $ = (id) => document.getElementById(id);
 const node = (tag, className, text) => {
   const element = document.createElement(tag);
@@ -11,6 +11,9 @@ const send = async (route, extra) => {
   if (!reply?.ok) throw new Error(reply?.error || "tidak ada jawaban");
   return reply.state;
 };
+
+// Halaman upload dan pilih gambar utama. Yukinoshita hanya membukanya, tidak mengubah apa pun di sana.
+const managerUrl = (itemId) => `https://team.kyou.id/items/${itemId}/images`;
 
 // Lokasi barang dari tabel stok di halaman item. Yang bisa difoto ditulis lebih dulu.
 const PHOTO = { bisa: "Bisa difoto", mungkin: "Cek dulu (Alpha)", tidak: "Tidak bisa difoto" };

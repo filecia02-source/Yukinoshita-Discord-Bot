@@ -1,4 +1,4 @@
-// Mode Revisi: daftar merch yang perlu difoto, urut toko lalu rak.
+// Foto fisik: daftar merch yang perlu difoto, urut toko lalu rak.
 const REFRESH_MS = 3000;
 let items = [];
 let queue = null; // kapan antrean Image Review terakhir dibaca
@@ -14,13 +14,13 @@ const TABS = [
     label: "Bisa difoto",
     match: (i) => !i.done && i.photo === "bisa",
     title: "Ada di SS, Omega, atau RPO BDE",
-    text: "Urut rak, jadi barangnya bisa diambil sekali jalan. Setelah difoto, tekan Sudah difoto supaya pindah dari daftar ini. Tanda di kyou.id tidak berubah.",
+    text: "Urut rak. Setelah difoto, tekan Sudah difoto.",
   },
   {
     key: "mungkin",
     label: "Alpha",
     match: (i) => !i.done && i.photo === "mungkin",
-    title: "Ada di Alpha, tidak ada di SS, Omega, atau RPO BDE",
+    title: "Ada di Alpha",
     text: "Belum tentu bisa difoto.",
   },
   {
@@ -28,21 +28,21 @@ const TABS = [
     label: "Toko lain",
     match: (i) => !i.done && i.photo === "tidak",
     title: "Hanya ada di Delta, Lambda, Beta, Sigma, atau Gamma",
-    text: "Tidak bisa difoto sampai barangnya ada di toko yang bisa kamu foto.",
+    text: "Belum bisa difoto.",
   },
   {
     key: "belum",
     label: "Lokasi belum jelas",
     match: (i) => !i.done && !i.photo,
-    title: "Lokasinya belum dibaca, tidak terbaca, atau stoknya habis",
-    text: "Tekan Baca lokasi. Yukinoshita membuka halaman itemnya satu per satu di jendela lain, hanya untuk membaca stoknya.",
+    title: "Lokasinya belum terbaca, atau stoknya habis",
+    text: "Tekan Baca lokasi. Halaman itemnya dibuka satu per satu di jendela lain.",
   },
   {
     key: "selesai",
     label: "Sudah difoto",
     match: (i) => i.done,
-    title: "Sudah kamu tandai selesai difoto",
-    text: "Hanya catatan di Yukinoshita. Setelah gambarnya diganti di kyou.id, itemnya hilang dari sini waktu daftarnya diperbarui.",
+    title: "Tinggal upload",
+    text: "Tekan Buka Image Manager untuk upload. Item hilang dari sini setelah gambarnya diganti di kyou.id dan daftarnya diperbarui.",
   },
 ];
 
@@ -67,7 +67,7 @@ function card(i) {
   if (place) body.append(place);
   body.append(...markedLine(i));
   const bar = node("div", "actions");
-  const done = node("button", `icon double approve ${i.done ? "" : "checked"}`.trim(), i.done ? "Kembalikan ke daftar" : "✓ Sudah difoto");
+  const done = node("button", `icon double ${i.done ? "reject" : "approve checked"}`, i.done ? "Kembalikan ke daftar" : "✓ Sudah difoto");
   done.type = "button";
   done.addEventListener("click", async () => {
     done.disabled = true;
@@ -79,6 +79,13 @@ function card(i) {
       $("count").textContent = `Gagal menyimpan: ${error.message}`;
     }
   });
+  if (i.done) {
+    const upload = node("a", "icon double approve", "Buka Image Manager");
+    upload.href = managerUrl(i.itemId);
+    upload.target = "_blank";
+    upload.rel = "noreferrer";
+    bar.append(upload);
+  }
   bar.append(iconLink(ICON.image, i.imageUrl.replace("/thumbnail/", "/"), "Lihat gambar penuh"), iconLink(ICON.open, i.url, "Buka halaman item"), done);
   body.append(bar);
   box.append(image, body);

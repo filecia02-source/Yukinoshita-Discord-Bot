@@ -1,6 +1,6 @@
 """Mode Revisi di Discord: cari barang yang perlu difoto dari HP, urut toko lalu rak.
 
-Hanya barang yang raknya sudah diisi di kyou.id. Catatan "Sudah difoto" sama dengan halaman Mode Revisi di extension,
+Hanya barang yang raknya sudah diisi di kyou.id. Catatan "Sudah difoto" sama dengan halaman Foto fisik di extension,
 dan tanda di kyou.id tidak berubah.
 """
 
@@ -66,6 +66,7 @@ def _embed(item: dict, shelves: list[dict]) -> discord.Embed:
         lines.append("Juga di " + ", ".join(map(_label, shelves[1:5])))
     if item["stockAt"]:
         lines.append(f"-# Stok dibaca <t:{int(datetime.fromisoformat(item['stockAt']).timestamp())}:R>")
+    lines.append(f"[Upload di Image Manager](https://team.kyou.id/items/{item['itemId']}/images)")
     embed = discord.Embed(
         title=f"📍 {_label(shelves[0])}",
         url=item["url"],

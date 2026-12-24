@@ -8,12 +8,12 @@ const VIEW_NAMES = { depan: "Depan", samping: "Samping", serong_belakang: "Seron
 const isFigure = (i) => i.kind === "figure";
 const onlyOne = (i) => i.reasons.includes("Image only 1");
 const TABS = [
-  { key: "satu", label: "Figure: gambar cuma satu", match: (i) => !i.done && isFigure(i) && onlyOne(i), text: "Item ini perlu gambar tambahan dan kolase." },
-  { key: "merch", label: "Merch: gambar cuma satu", match: (i) => !i.done && i.kind === "merch" && onlyOne(i), text: "Cari gambar tambahannya, lalu upload sendiri. Kalau alasannya juga Perlu Foto Fisik, gambar dari situs lain tidak menggantikan foto fisiknya." },
-  { key: "manga", label: "Manga: gambar cuma satu", match: (i) => !i.done && i.kind === "manga" && onlyOne(i), text: "Cari gambar tambahannya, lalu upload sendiri. Pastikan nomor jilidnya sama." },
-  { key: "kolase", label: "Figure: gambar utama perlu diganti", match: (i) => !i.done && isFigure(i) && !onlyOne(i), text: "Foto yang dibutuhkan kadang sudah ada di halaman kyou.id. Buka halaman itemnya dari dalam menu, lalu ambil fotonya dari sana." },
-  { key: "utama", label: "Merch: gambar utama perlu diganti", match: (i) => !i.done && !isFigure(i) && !onlyOne(i), text: "Cek dulu gambar lain di halaman itemnya. Kalau foto yang benar sudah ada, cukup jadikan gambar utama lewat Image Manager. Yang juga Perlu Foto Fisik ada di Mode Revisi." },
-  { key: "selesai", label: "Selesai", match: (i) => i.done, text: "Hanya catatan di Yukinoshita. Setelah gambarnya diganti di kyou.id, itemnya hilang dari sini waktu daftarnya diperbarui." },
+  { key: "satu", label: "Figure: gambar cuma satu", match: (i) => !i.done && isFigure(i) && onlyOne(i), text: "Tambah gambarnya, lalu buat kolase." },
+  { key: "merch", label: "Merch: gambar cuma satu", match: (i) => !i.done && i.kind === "merch" && onlyOne(i), text: "Cari gambar tambahannya. Yang juga Perlu Foto Fisik tetap harus difoto." },
+  { key: "manga", label: "Manga: gambar cuma satu", match: (i) => !i.done && i.kind === "manga" && onlyOne(i), text: "Cari gambar tambahannya. Nomor jilidnya harus sama." },
+  { key: "kolase", label: "Figure: gambar utama perlu diganti", match: (i) => !i.done && isFigure(i) && !onlyOne(i), text: "Cek dulu gambar lain di halaman itemnya, kadang fotonya sudah ada di sana." },
+  { key: "utama", label: "Merch: gambar utama perlu diganti", match: (i) => !i.done && !isFigure(i) && !onlyOne(i), text: "Cek dulu gambar lain di halaman itemnya. Kalau foto yang benar sudah ada, jadikan gambar utama lewat Image Manager." },
+  { key: "selesai", label: "Selesai", match: (i) => i.done, text: "Item hilang dari sini setelah gambarnya diganti di kyou.id dan daftarnya diperbarui." },
 ];
 let items = [];
 let queue = null; // kapan antrean Image Review terakhir dibaca
@@ -25,6 +25,7 @@ let selected = 0;
 let barcode = "";
 let looking = ""; // alamat foto yang sedang dicek (bukan figure)
 let sorting = false;
+let sortAgain = false;
 const bitmaps = new Map(); // url -> Promise<ImageBitmap>
 const photoKey = (id) => `foto:${id}`;
 const workKey = (id) => `susun:${id}`;
@@ -134,6 +135,11 @@ function photoCard(p) {
   const image = node("img");
   image.src = p.url;
   image.alt = p.title || "Calon foto";
+  // Sebagian situs, misalnya MyFigureCollection, menolak fotonya dibuka di luar halamannya sendiri.
+  image.addEventListener("error", () => {
+    pick.replaceChildren(node("span", "refused", "Ditolak situsnya"));
+    $("photoHelp").hidden = false;
+  });
   pick.append(image);
   pick.addEventListener("click", () => choose(p.url));
   const used = isFigure(item) ? work.panels.flatMap((panel, n) => (panel?.url === p.url ? [PANELS[n].label] : [])) : p.url === looking ? ["Dicek"] : [];
@@ -237,9 +243,11 @@ async function measureHeads() {
 
 // replace = tombolnya kamu tekan sendiri, jadi susunan lama boleh diganti.
 async function arrange(replace = false) {
-  if (sorting || !item || !isFigure(item)) return;
+  if (!item || !isFigure(item)) return;
+  if (sorting) return void (sortAgain = true); // foto yang masuk belakangan dipilah setelah ini selesai
   const id = item.itemId;
   sorting = true;
+  sortAgain = false;
   $("arrange").disabled = true;
   let problem = "";
   try {
@@ -248,7 +256,7 @@ async function arrange(replace = false) {
     for (let n = 0; n < waiting.length && !problem; n += SORT_LIMIT) {
       $("photoStatus").textContent = `Memilah ${waiting.length - n} foto...`;
       const loaded = (await Promise.all(waiting.slice(n, n + SORT_LIMIT).map((p) => bitmap(p.url).then((image) => ({ p, image }), () => null)))).filter(Boolean);
-      if (!loaded.length) problem = "Foto dari situs ini tidak bisa dibuka. Simpan fotonya ke PC, lalu pakai Tambah foto dari PC.";
+      if (!loaded.length) problem = "Fotonya ditolak situsnya. Salin gambarnya di situs itu, lalu tempel di sini dengan Ctrl+V.";
       else {
         const views = (await askBot("sortPhotos", { itemId: id, photos: await Promise.all(loaded.map((l) => small(l.image))) })).photos;
         if (item?.itemId !== id) return;
@@ -272,6 +280,7 @@ async function arrange(replace = false) {
   if (item?.itemId !== id) return;
   await renderWork();
   if (problem) $("photoStatus").textContent = problem;
+  else if (sortAgain) await arrange();
 }
 
 // ---- kolase ----
@@ -317,13 +326,14 @@ async function renderWork() {
   $("collageSide").hidden = !figure;
   $("previewSide").hidden = figure || !looking;
   $("photoTitle").textContent = figure ? `2. Pilih foto untuk panel ${PANELS[selected].label}` : "2. Foto yang ketemu";
+  $("photoHelp").hidden = true;
   $("photos").replaceChildren(...photos.map(photoCard));
   $("photoStatus").textContent = photos.length
     ? `${photos.length} foto. ${figure ? `Klik foto untuk memasangnya di panel ${PANELS[selected].label}.` : "Klik foto untuk melihatnya lebih besar."}`
     : "Belum ada foto. Cari dulu di sebelah kiri.";
   $("saveAll").hidden = !photos.length;
   $("arrange").hidden = !figure || !photos.length;
-  $("manager").href = `https://team.kyou.id/items/${item.itemId}/images`;
+  $("manager").href = managerUrl(item.itemId);
   $("done").textContent = item.done ? "Kembalikan ke daftar" : "✓ Sudah diupload";
   await askAccess();
   if (!figure) return showPreview();
@@ -475,9 +485,10 @@ chrome.storage.local.get("warnaGaris").then(({ warnaGaris }) => {
   lineColor = saved.value;
   if (item) draw();
 });
-$("files").addEventListener("change", async () => {
+async function addFiles(files) {
+  const id = item.itemId;
   const added = [];
-  for (const file of $("files").files) {
+  for (const file of files) {
     const image = await createImageBitmap(file).catch(() => null);
     if (!image) continue;
     const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
@@ -486,10 +497,23 @@ $("files").addEventListener("change", async () => {
     sheet.getContext("2d").drawImage(image, 0, 0, sheet.width, sheet.height);
     added.push({ url: sheet.toDataURL("image/jpeg", 0.92), page: "", title: file.name });
   }
-  $("files").value = "";
+  if (item?.itemId !== id) return;
   if (!added.length) return void ($("photoStatus").textContent = "File itu bukan gambar yang bisa dibuka.");
   await addPhotos(added);
+  await renderWork();
   await arrange();
+}
+$("files").addEventListener("change", async () => {
+  const files = [...$("files").files];
+  $("files").value = "";
+  await addFiles(files);
+});
+// Gambar yang disalin dari situs mana pun bisa langsung ditempel.
+addEventListener("paste", (event) => {
+  const files = [...(event.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+  if (!item || !files.length) return;
+  event.preventDefault();
+  addFiles(files);
 });
 
 // ---- barcode ----

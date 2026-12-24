@@ -25,7 +25,7 @@
 <tr>
 <td width="50%" valign="top">
 <h3 align="center"><a href="#mode-screening">Mode Screening</a></h3>
-<a href="#mode-screening"><img src="docs/2-riwayat.png" alt="Halaman riwayat skim"></a>
+<a href="#mode-screening"><img src="docs/2-riwayat.png" alt="Halaman Screening"></a>
 <p align="center">Cek gambar item di kyou.id, lalu tandai Checked atau Revision.</p>
 </td>
 <td width="50%" valign="top">
@@ -49,10 +49,10 @@ dilewati. Jendelanya jangan di-minimize, nanti jadi lambat.
 
 ![Saran di kartu item](docs/1-mode-saran.png)
 
-Setujui atau tolak sarannya di halaman riwayat, bisa beberapa item sekaligus. Yang disetujui ditandai Yukinoshita di
-kyou.id.
+Klik ikon extension untuk membuka halaman **Screening**, lalu setujui atau tolak sarannya. Bisa beberapa item sekaligus. Yang
+disetujui ditandai Yukinoshita di kyou.id.
 
-![Halaman riwayat](docs/2-riwayat.png)
+![Halaman Screening](docs/2-riwayat.png)
 
 Kalau Yukinoshita tidak yakin, itemnya masuk tab **Ragu** dan kamu yang menentukan.
 
@@ -107,12 +107,12 @@ Hasilnya dicek di tab **Otomatis**. Satu item saja ditandai **Salah**, fitur ini
 
 ## Mode Revisi
 
-Tekan **Perbarui daftar** untuk mengambil semua item Revision dari Image Review. Item yang sudah dibenerin hilang dari daftar.
+Buka **Revisi** di extension, lalu tekan **Perbarui daftar** untuk mengambil semua item Revision dari Image Review. Item yang sudah dibenerin hilang dari daftar.
 
 | Alasan Revision | Kerjakan di |
 | --- | --- |
 | Image only 1, Bad Main Image | [Cari foto](#cari-foto) |
-| Perlu Foto Fisik | [Foto fisik per rak](#foto-fisik-per-rak) |
+| Perlu Foto Fisik | [Foto fisik](#foto-fisik) |
 | Wrong Item Name | Langsung di kyou.id |
 
 ### Cari foto
@@ -125,6 +125,8 @@ muncul sesuai jenis barangnya.
 Buka halaman barangnya, lalu tekan **Ambil foto dari halaman ini**. Kalau tombolnya tidak ada, klik kanan fotonya dan pilih
 **Kirim foto ini ke Yukinoshita**.
 
+MyFigureCollection menolak dua cara itu. Klik kanan fotonya, pilih **Salin gambar**, lalu tekan **Ctrl+V** di Cari foto.
+
 ![Tombol Ambil foto dari halaman ini](docs/14-ambil-foto.png)
 
 Unduh fotonya, tekan **Buka Image Manager**, lalu upload.
@@ -136,13 +138,15 @@ Semua fotonya foto asli, bukan buatan AI.
 
 ![Kolase figure](docs/13-kolase-figure.png)
 
-### Foto fisik per rak
+### Foto fisik
 
 Barang di SS, Omega, dan RPO BDE diurutkan per rak supaya bisa diambil sekali jalan. Alpha dan toko lain ada di tab sendiri.
 
 ![Daftar foto fisik per rak](docs/12-mode-revisi.png)
 
-Dari HP, pakai `/rak` di Discord untuk cek rak, cari barang, dan menandai yang sudah difoto.
+Setelah difoto, tekan **Sudah difoto**. Itemnya pindah ke tab sebelah, lengkap dengan tombol ke Image Manager untuk upload.
+
+Dari HP, pakai `/rak` di Discord untuk cek rak, cari barang, menandai yang sudah difoto, dan membuka Image Manager.
 
 ## Discord
 
@@ -188,7 +192,7 @@ Mau mengubah kodenya? Baca [CONTRIBUTING.md](CONTRIBUTING.md). Lisensi [MIT](LIC
 
 ## Hasil uji
 
-Saran Yukinoshita dibandingkan dengan tanda staf, 23 Desember 2026.
+Saran Yukinoshita dibandingkan dengan tanda staf, 23 Desember 2026. Scale Figure diuji lagi 24 Desember.
 
 | Kategori | Saran Checked cocok | Uji kering |
 | --- | --- | --- |
@@ -196,13 +200,16 @@ Saran Yukinoshita dibandingkan dengan tanda staf, 23 Desember 2026.
 | Keychain | 59 dari 59 | Lulus |
 | Badge | 46 dari 46 | Lulus |
 | Miscellaneous | 38 dari 38 | Lulus |
-| Scale Figure | 37 dari 37 | Belum, baru ada 1 dari 10 pembanding Revision |
+| Scale Figure | 309 dari 309 | Belum, baru ada 1 dari 10 pembanding Revision |
 | Prize Figure | 31 dari 31 | Lulus |
 
 Pada 43 Badge dan 14 Keychain, staf sudah melihat sarannya sebelum memutuskan.
 
 Saran Revision cocok 87 dari 224. Dari 137 yang tidak cocok, 128 sudah bertanda Checked di kyou.id. Tanda Revision lama belum
 terbaca waktu itu, jadi pembandingnya hampir semua Checked.
+
+Pada uji Scale Figure 24 Desember, 110 item yang sudah bertanda Checked disarankan Revision. Paling sering karena foto kecilnya
+terpotong atau zoom. Aturannya dipertahankan, karena gambarnya memang belum sesuai standar.
 
 ### Uji kering
 

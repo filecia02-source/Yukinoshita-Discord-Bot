@@ -41,33 +41,29 @@ const TABS = [
     key: "perlu",
     label: "Perlu disetujui",
     match: needsApproval,
-    title: "Saran Revision dan Checked yang menunggu persetujuanmu",
-    text:
-      "Cek gambarnya. Untuk Revision, klik alasan yang tidak cocok untuk membuangnya. Tekan Setujui, lalu Yukinoshita " +
-      "menandainya di kyou.id dari jendela belakang, persis seperti kamu menekan tombolnya. Tolak kalau sarannya salah.",
+    title: "Menunggu persetujuanmu",
+    text: "Klik alasan yang tidak cocok untuk membuangnya, lalu tekan Setujui. Kalau sarannya salah, tekan Tolak.",
   },
   {
     key: "revision",
     label: "Saran Revision",
     match: (i) => i.status === "revision",
-    title: "Semua yang menurut Yukinoshita perlu Revision",
+    title: "Semua saran Revision",
     text: "Termasuk yang sudah kamu setujui, tolak, atau tandai sendiri.",
   },
   {
     key: "checked",
     label: "Saran Checked",
     match: (i) => i.status === "checked",
-    title: "Menurut Yukinoshita gambarnya sudah benar",
-    text: "Checked hanya ditandai setelah kamu tekan Setujui. Yang belum disetujui juga ada di tab Perlu disetujui.",
+    title: "Semua saran Checked",
+    text: "Termasuk yang sudah kamu setujui, tolak, atau tandai sendiri.",
   },
   {
     key: "ragu",
     label: "Ragu",
     match: needsDecision,
-    title: "Yukinoshita tidak yakin, kamu yang memutuskan",
-    text:
-      "Cek gambarnya, lalu tekan Checked, atau pilih alasannya dan tekan Revision. Yukinoshita yang menandainya di kyou.id. " +
-      "Yang sudah ditandai pindah dari sini.",
+    title: "Yukinoshita tidak yakin, kamu yang menentukan",
+    text: "Tekan Checked, atau pilih alasannya lalu tekan Revision.",
   },
   {
     key: "otomatis",
@@ -80,24 +76,24 @@ const TABS = [
     key: "beda",
     label: "Beda pendapat",
     match: (i) => (i.mark || i.siteMark) && i.status !== "ragu" && (i.mark || i.siteMark) !== i.status,
-    title: "Tandamu berbeda dari saran Yukinoshita",
-    text: "Bahan untuk memperbaiki aturan skim. Kirim contoh dari sini kalau ada pola yang sering salah.",
+    title: "Tandamu beda dengan saran Yukinoshita",
+    text: "Dipakai untuk memperbaiki aturan skim.",
   },
   {
     key: "saran",
     label: "Disetujui",
     match: (i) => i.mark && i.markSource === "saran",
-    title: "Yang ditandai lewat Yukinoshita, termasuk item ragu yang kamu putuskan",
-    text: "Sudah tercatat di kyou.id atas namamu.",
+    title: "Sudah ditandai lewat Yukinoshita",
+    text: "Termasuk item ragu yang kamu putuskan.",
   },
   {
     key: "ditolak",
     label: "Ditolak",
     match: (i) => i.dismissed,
-    title: "Saran Revision yang kamu tolak",
-    text: "Tidak ditandai apa pun. Tekan Batalkan kalau berubah pikiran.",
+    title: "Saran yang kamu tolak",
+    text: "Tidak ditandai apa pun. Tekan Batalkan tolak kalau berubah pikiran.",
   },
-  { key: "semua", label: "Semua", match: () => true, title: "Semua item yang pernah dinilai", text: "Terbaru di atas. Yang masuk selagi halaman terbuka ada di urutan akhir." },
+  { key: "semua", label: "Semua", match: () => true, title: "Semua item yang pernah dinilai", text: "Terbaru di atas." },
 ];
 const currentTab = () => TABS.find((t) => t.key === tab) || TABS[0];
 
@@ -385,8 +381,8 @@ function render() {
   $("infoText").textContent =
     tab !== "otomatis"
       ? current.text
-      : `${unread} belum kamu cek. Ditandai Checked tanpa menunggu persetujuan, atau baru uji kering. ` +
-        "Kalau ada yang salah, tekan Salah lalu ubah tandanya di kyou.id. Checked otomatis langsung mati sampai kamu nyalakan lagi.";
+      : `${unread} belum kamu cek. Kalau ada yang salah, tekan Salah dan ubah tandanya di kyou.id. Checked otomatis langsung mati. ` +
+        "Item uji kering ikut tampil, tapi tidak ditandai.";
   count.textContent = visible.length
     ? `${page * PAGE_SIZE + 1}–${page * PAGE_SIZE + shown.length} dari ${visible.length} · hal ${page + 1}/${pages}`
     : "0 item";

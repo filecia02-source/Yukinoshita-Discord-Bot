@@ -7,6 +7,8 @@
   const MAX_PHOTOS = 24;
   const IMAGE = /\.(?:jpe?g|png|webp)(?:$|[?!])/i;
   const kyou = location.hostname === "kyou.id";
+  // Fotonya ditolak kalau dibuka di luar situs ini, jadi disalin sendiri.
+  const copyOnly = /(^|\.)myfigurecollection\.net$/.test(location.hostname);
   // Foto milik pengguna tidak diambil, hanya foto produknya.
   const USER_PHOTO = /\/upload\/pictures\/|\/pictures?\//i;
   const absolute = (url) => {
@@ -79,6 +81,7 @@
   const text = root.querySelector("p");
   const [take, hide] = root.querySelectorAll("button");
   let item = null;
+  take.hidden = copyOnly;
   hide.addEventListener("click", () => host.remove());
   take.addEventListener("click", async (event) => {
     if (!event.isTrusted || !item) return;
@@ -92,6 +95,7 @@
     const fresh = active && Date.now() - active.at < ACTIVE_MS;
     if (!fresh || (kyou && !onItem(active))) return void host.remove();
     text.textContent = `Yukinoshita: ${active.name}${sameProduct(active) ? " · Barcode cocok" : ""}`;
+    if (copyOnly) text.append(document.createElement("br"), "Klik kanan fotonya, pilih Salin gambar (Copy image), lalu Ctrl+V di Cari foto.");
     item = active;
     if (kyou && !active.barcode) readBarcode(active).catch(() => {});
     if (!host.isConnected) document.documentElement.append(host);

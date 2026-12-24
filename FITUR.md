@@ -55,7 +55,7 @@ Item yang perlu difoto dicek lokasinya:
 Dicek di semua kategori, misalnya "Jujutsu Kaizen" yang harusnya "Jujutsu Kaisen". Ejaan yang sama-sama lazim, seperti Bungo dan
 Bungou, tidak dianggap typo.
 
-### Halaman riwayat
+### Halaman Screening
 
 - Saringan kategori, tanggal, alasan, dan lokasi.
 - Alasan Revision yang tidak cocok bisa dibuang sebelum disetujui.
@@ -87,6 +87,7 @@ tetap dipakai.
 | Manga | Amazon Jepang, CDJapan |
 
 - Google Lens dan barcode bisa dipakai untuk semua jenis. Barcode dibaca dari halaman item, atau diketik sendiri.
+- Gambar yang disalin dari situs mana pun bisa ditempel dengan Ctrl+V. MyFigureCollection hanya bisa lewat cara ini.
 - Foto dari halaman dengan barcode yang sama diberi tanda **Barcode cocok**.
 
 ### Kolase figure
@@ -95,10 +96,11 @@ tetap dipakai.
 - Kolase baru bisa diunduh kalau ketiga panelnya terisi.
 - Foto milik penjual atau kolektor tidak dicari otomatis.
 
-### Foto fisik per rak
+### Foto fisik
 
 - **Baca lokasi** membaca stok item yang belum tercatat atau sudah lebih dari 7 hari.
-- **Sudah difoto** hanya catatan di Yukinoshita, tanda di kyou.id tidak berubah.
+- **Sudah difoto** hanya catatan di Yukinoshita, tanda di kyou.id tidak berubah. Dari tab itu, **Buka Image Manager** membuka
+  halaman upload di team.kyou.id.
 - `/rak` hanya menampilkan barang yang raknya sudah diisi. Contoh: `/rak cari:genshin`, `/rak toko:Omega`.
 
 ## 3. KPI dan laporan

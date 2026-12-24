@@ -12,16 +12,20 @@
       <div class="brand">
         <img class="logo" src="icons/icon128.png" alt="" />
         <div>
-          <h1>Cari foto</h1>
-          <p class="sub">Item bertanda Revision yang gambarnya kurang atau gambar utamanya perlu diganti.</p>
+          <h1>Revisi</h1>
+          <p class="sub">Item bertanda Revision di kyou.id.</p>
         </div>
       </div>
-      <nav class="pages" aria-label="Halaman">
-        <a href="riwayat.html">Riwayat skim</a>
-        <a href="revisi.html">Mode Revisi</a>
-        <a href="figure.html" aria-current="page">Cari foto</a>
+      <nav class="pages" aria-label="Mode">
+        <a href="riwayat.html">Screening</a>
+        <a href="figure.html" aria-current="true">Revisi</a>
       </nav>
     </header>
+
+    <nav class="parts" aria-label="Bagian Revisi">
+      <a href="figure.html" aria-current="page">Cari foto</a>
+      <a href="revisi.html">Foto fisik</a>
+    </nav>
 
     <div id="listView">
       <nav id="tabs" class="tabs" role="tablist"></nav>
@@ -65,13 +69,14 @@
           </form>
           <p id="shopStatus" class="soft" role="status"></p>
           <div id="shopResults" class="results"></div>
-          <p class="soft">Situs lain, dicari pakai nama. Buka halaman produknya, lalu tekan <b>Ambil foto dari halaman ini</b> di pojok kanan bawah. Di situs yang tidak punya tombol itu, klik kanan fotonya, lalu <b>Kirim foto ini ke Yukinoshita</b>.</p>
+          <p class="soft">Atau cari di situs lain. Di halaman produknya, tekan <b>Ambil foto dari halaman ini</b>. Kalau tombolnya tidak ada, klik kanan fotonya, lalu <b>Kirim foto ini ke Yukinoshita</b>.</p>
           <div id="links" class="links"></div>
-          <label class="btn file">Tambah foto dari PC<input id="files" type="file" accept="image/*" multiple /></label>
+          <label class="btn file">Tambah foto dari PC, atau tempel dengan Ctrl+V<input id="files" type="file" accept="image/*" multiple /></label>
         </div>
         <div class="side">
           <h2 id="photoTitle"></h2>
           <p id="photoStatus" class="soft" role="status"></p>
+          <p id="photoHelp" class="note" hidden>Ada foto yang ditolak situsnya. Di situs itu, klik kanan fotonya, pilih <b>Salin gambar</b> (Copy image), lalu tekan <b>Ctrl+V</b> di halaman ini.</p>
           <button id="allow" type="button" class="btn primary" hidden></button>
           <div class="row">
             <button id="arrange" type="button" class="btn grow">Pilah dan susun otomatis</button>
