@@ -46,17 +46,21 @@
     return { size: to - from + 1, total, page, pages };
   }
 
+  // `cards` = semua kartu yang tampil, `items` = yang isinya terbaca. Kartu yang formatnya tidak dikenal
+  // tetap dihitung supaya halamannya tidak macet, lalu dilaporkan sebagai item yang tidak terbaca.
   function readRevisions() {
     const items = new Map();
+    const cards = new Set();
     for (const link of document.querySelectorAll('a[href*="kyou.id/items/"]')) {
       const image = link.querySelector("img");
       const path = new URL(link.href).pathname;
       const itemId = Number(path.match(/^\/items\/(\d+)/)?.[1]);
-      if (!image || !itemId || items.has(itemId)) continue;
+      if (!image || !itemId || cards.has(itemId)) continue;
       // Kartu (Grid) atau baris (Tabel) = leluhur terdekat yang memuat nomor itemnya.
       let root = link.parentElement;
       while (root && root !== document.body && !texts(root).includes(`#${itemId}`)) root = root.parentElement;
       if (!root || root === document.body) continue;
+      cards.add(itemId);
       const words = texts(root);
       const count = words.map((w) => w.match(/^(\d+) gambar$/)).find(Boolean);
       const reasons = words.filter((w) => REASONS.includes(w.toLowerCase()));
@@ -74,7 +78,7 @@
         markedAt: when >= 0 ? words[when] : "",
       });
     }
-    return items;
+    return { items, cards };
   }
 
   async function readQueue(show) {
@@ -84,6 +88,7 @@
     tab().click();
     const all = new Map();
     let pager = null;
+    let previous = "";
     for (let page = 1; number(tab().textContent); page++) {
       let last = "";
       const cards = await until(() => {
@@ -92,14 +97,16 @@
         // Pastikan yang tampil tab Revision. Selisih kecil wajar: bisa ada yang dibenerin saat ini juga.
         if (page === 1 && Math.abs(pager.total - number(tab()?.textContent || "")) > 5) return null;
         // Selama halaman berikutnya dimuat, kartu halaman sebelumnya bisa masih tampil.
+        // Tidak harus ada item baru: kalau ada yang ditandai Revision saat dibaca, isi halaman bergeser.
         const found = readRevisions();
-        const key = [...found.keys()].join();
-        const settled = found.size === pager.size && key === last && [...found.keys()].some((id) => !all.has(id));
+        const key = [...found.cards].join();
+        const settled = found.cards.size === pager.size && key === last && key !== previous;
         last = key;
         return settled ? found : null;
       }, 20000);
       if (!cards) throw new Error(`halaman ${page} tidak terbaca`);
-      for (const [id, item] of cards) all.set(id, item);
+      previous = [...cards.cards].join();
+      for (const [id, item] of cards.items) all.set(id, item);
       show(`Yukinoshita: membaca halaman ${page} dari ${pager.pages}`);
       if (page >= pager.pages) break;
       const next = document.querySelector('button[aria-label="Halaman berikutnya"]');

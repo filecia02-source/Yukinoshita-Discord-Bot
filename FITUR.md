@@ -1,6 +1,6 @@
 # Fitur Yukinoshita
 
-Rincian aturan dan pilihan per 24 Desember 2026. Gambar dan cara pakainya ada di [README.md](README.md).
+Rincian aturan dan pilihan per 26 Desember 2026. Gambar dan cara pakainya ada di [README.md](README.md).
 
 ## 1. Mode Screening
 
@@ -15,6 +15,8 @@ Rincian aturan dan pilihan per 24 Desember 2026. Gambar dan cara pakainya ada di
 | `stok` | Figure dan Nendoroid bebas. Merch Ready Stock, atau Pre Order dengan aturan PO di bawah |
 | `mesin` | Claude Haiku (bawaan) atau Gemini |
 | `mode` | `Saran` (bawaan), `Bayangan` untuk menguji akurasi tanpa menampilkan saran, atau `Belajar kategori baru` untuk mencatat tanpa menilai |
+
+Skim berhenti sendiri setelah halaman terakhir, termasuk kalau daftarnya menyusut di tengah jalan.
 
 `/skim aksi:Uji lokasi barang` menguji pembacaan stok tanpa mengubah saran atau tanda.
 
@@ -54,9 +56,7 @@ Item yang perlu difoto dicek lokasinya:
 
 Untuk Plush, Keychain, Badge, Acrylic Stand, dan Miscellaneous dengan `stok:Pre Order`. Barangnya belum ada, jadi gambar tidak
 dinilai AI. Kode hanya mengecek gambar utama ukuran penuh harus 1:1 (Bad Main Image), gambarnya lebih dari satu (Image only 1), dan
-nama item. Checked tetap menunggu persetujuan. Item yang sudah kamu tandai Revision karena gambarnya bukan 1:1 muncul di tab
-Bukan 1:1 halaman Revisi. Di sana gambarnya bisa dijadikan 1:1: latar putih ditambah di sisi yang kurang tanpa ada yang dipotong,
-lalu PNG-nya diupload lewat Image Manager. Item keluar sendiri setelah gambar utamanya di kyou.id sudah 1:1.
+nama item. Checked tetap menunggu persetujuan. Gambar yang bukan 1:1 dibenerin di tab [Bukan 1:1](#bukan-11).
 
 ### Typo judul seri
 
@@ -83,8 +83,9 @@ Tersedia untuk Keychain, Badge, Acrylic Stand, Miscellaneous, Prize Figure, dan 
 
 ## 2. Mode Revisi
 
-**Perbarui daftar** membaca antrean Revision di Image Review lewat jendela sendiri. Kalau banyak item tidak terbaca, daftar lama
-tetap dipakai.
+**Perbarui daftar** membaca antrean Revision di Image Review lewat jendela sendiri. Daftar yang berubah selama dibaca tidak
+membuatnya gagal. Kartu yang formatnya tidak dikenal dihitung sebagai item yang tidak terbaca. Kalau banyak item tidak terbaca,
+daftar lama tetap dipakai.
 
 ### Cari foto
 
@@ -97,12 +98,19 @@ tetap dipakai.
 - Google Lens dan barcode bisa dipakai untuk semua jenis. Barcode dibaca dari halaman item, atau diketik sendiri.
 - Gambar yang disalin dari situs mana pun bisa ditempel dengan Ctrl+V. MyFigureCollection hanya bisa lewat cara ini.
 - Foto dari halaman dengan barcode yang sama diberi tanda **Barcode cocok**.
+- Foto dari situs yang belum diizinkan baru bisa diunduh setelah tombol **Izinkan membaca foto** ditekan, sekali per situs.
 
 ### Kolase figure
 
 - Foto yang versinya kelihatan beda dengan gambar di kyou.id tidak dipasang otomatis.
 - Kolase baru bisa diunduh kalau ketiga panelnya terisi.
 - Foto milik penjual atau kolektor tidak dicari otomatis.
+
+### Bukan 1:1
+
+- Hanya item Pre Order yang kamu tandai Revision, supaya revisinya masuk Revisi kelar di Image Review.
+- **Jadikan 1:1** menambah latar putih di sisi yang kurang, tanpa memotong. PNG-nya disimpan di folder foto.
+- Setiap halaman Revisi dibuka, gambar utama di kyou.id dicek ulang. Yang sudah 1:1 keluar dari daftar.
 
 ### Foto fisik
 
@@ -115,10 +123,10 @@ tetap dipakai.
 
 | Fitur | Isi |
 | --- | --- |
-| `/progress` | Persen target, jumlah item, pace, proyeksi, dan Arrival yang belum dipilah |
+| `/progress` | Persen target, jumlah item, pace, proyeksi, dan Arrival yang belum dipilah. Saat Revision Mode, angkanya Revisi kelar |
 | `/progress tampil:Riwayat` | Capaian hari sebelumnya |
 | Pengingat KPI | 10:00 sampai 19:00 di channel `work`, paling sering tiap 2 jam. Matikan dengan `/progress pengingat:Mati` |
-| Laporan D2D | Jam 19:00 WIB, atau lewat `/laporan`. Screening dari jumlah Revision, Skim Image dari jumlah Checked, Audit DB dari item yang ditandai Sudah diupload atau Sudah difoto. Ketiganya masuk di mode Full Skim maupun Full Revisi. Arrival diisi sendiri |
+| Laporan D2D | Jam 19:00 WIB, atau lewat `/laporan`. Screening dari jumlah Revision, Skim Image dari jumlah Checked, Audit DB dari Revisi kelar di Image Review, ditambah item yang ditandai Sudah diupload atau Sudah difoto setelah halaman itu terakhir terbaca. Ketiganya masuk di mode Full Skim maupun Full Revisi. Arrival diisi sendiri |
 | Akurasi mingguan | Senin mulai 09:00 di channel `work` |
 | `/plan` | Plan kerja harian, Full Skim atau Full Revisi |
 

@@ -406,6 +406,9 @@
     auto.style.display = skip.style.display = "none";
     if (observing() || !state.active || submitting || leaving) return;
     if (!cards.size) {
+      // Daftar menyusut selama skim: halaman di luar akhir menulis "Showing 521—508 of 508", jadi sudah selesai.
+      const end = pageCount();
+      if (end && pageNumber() > end) return stopBot("selesai, tidak ada item lagi", true);
       if (Date.now() - pageStarted <= LOAD_LIMIT) return;
       const key = `${sessionId}:${pageNumber()}:`;
       const saved = sessionStorage.getItem(RELOAD_KEY) || "";

@@ -5,7 +5,7 @@
 <p align="center">Bot Discord dan extension Chrome untuk kerjaan DB Image di Kyou.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Tests-200%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 200 passing">
+  <img src="https://img.shields.io/badge/Tests-212%20passing-2ea44f?logo=pytest&logoColor=white" alt="Tests 212 passing">
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white" alt="Python 3.13">
   <img src="https://img.shields.io/badge/discord.py-2.7-5865F2?logo=discord&logoColor=white" alt="discord.py 2.7">
   <img src="https://img.shields.io/badge/Chrome%20Extension-MV3-4285F4?logo=googlechrome&logoColor=white" alt="Chrome Extension MV3">
@@ -65,6 +65,7 @@ Kalau Yukinoshita tidak yakin, itemnya masuk tab **Ragu** dan kamu yang menentuk
 | Prize Figure, Scale Figure | Kolase zoom, depan, dan belakang |
 | Nendoroid, Mini Figure | Kolase tiga pose seluruh badan |
 | Keychain, Badge, Acrylic Stand, Plush, Miscellaneous | Foto fisik di kertas oranye terang |
+| Merch Pre Order | Gambar resmi 1:1, lebih dari satu gambar |
 | Japanese Manga | Sama seperti merch, nomor jilidnya harus cocok |
 
 ![Contoh figure dan Nendoroid](docs/4-standar-figure.jpg)
@@ -112,6 +113,7 @@ Buka **Revisi** di extension, lalu tekan **Perbarui daftar** untuk mengambil sem
 | Alasan Revision | Kerjakan di |
 | --- | --- |
 | Image only 1, Bad Main Image | [Cari foto](#cari-foto) |
+| Bad Main Image di merch Pre Order | [Bukan 1:1](#bukan-11) |
 | Perlu Foto Fisik | [Foto fisik](#foto-fisik) |
 | Wrong Item Name | Langsung di kyou.id |
 
@@ -138,6 +140,11 @@ Semua fotonya foto asli, bukan buatan AI.
 
 ![Kolase figure](docs/13-kolase-figure.png)
 
+### Bukan 1:1
+
+Isinya item Pre Order yang kamu tandai Revision karena gambar utamanya bukan 1:1. Tekan **Jadikan 1:1**, lalu upload PNG-nya
+lewat Image Manager. Latarnya ditambah putih, tidak ada yang dipotong. Itemnya hilang sendiri setelah gambar di kyou.id sudah 1:1.
+
 ### Foto fisik
 
 Barang di SS, Omega, dan RPO BDE diurutkan per rak supaya bisa diambil sekali jalan. Alpha dan toko lain ada di tab sendiri.
@@ -154,7 +161,7 @@ Dari HP, pakai `/rak` di Discord untuk cek rak, cari barang, menandai yang sudah
 
 ### Progress KPI
 
-`/progress` membaca angka dari Image Review, jadi tab itu harus tetap terbuka.
+`/progress` membaca angka dari Image Review, termasuk Revisi kelar saat Revision Mode, jadi tab itu harus tetap terbuka.
 
 ![Progress KPI](docs/7-progress.png)
 
