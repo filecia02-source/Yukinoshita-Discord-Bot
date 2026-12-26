@@ -48,8 +48,8 @@ const TABS = [
     key: "square",
     label: "Bukan 1:1",
     match: (i) => i.square,
-    title: "Item PO yang gambar utamanya bukan 1:1",
-    text: "Tekan Jadikan 1:1: latar putih ditambah di sisi yang kurang, tidak ada yang dipotong. File PNG-nya disimpan di folder foto, lalu upload lewat Image Manager. Item hilang dari sini setelah kamu tandai Checked.",
+    title: "Item PO yang kamu tandai Revision karena gambar utamanya bukan 1:1",
+    text: "Hanya item yang sudah kamu tandai Revision, supaya revisinya masuk KPI. Tekan Jadikan 1:1: latar putih ditambah di sisi yang kurang, tidak ada yang dipotong. File PNG-nya disimpan di folder foto, lalu upload lewat Image Manager. Item hilang dari sini setelah gambar utamanya di kyou.id sudah 1:1.",
   },
 ];
 const made = new Map(); // itemId -> hasil Jadikan 1:1 di sesi halaman ini
@@ -187,6 +187,34 @@ function render() {
   renderQueue(queue);
 }
 
+// Gambar utama yang sudah diganti di kyou.id: halaman item dibaca di Chrome ini, bot mengecek 1:1-nya.
+const squareChecked = new Set();
+let checkingSquares = false;
+async function checkSquares() {
+  if (checkingSquares) return;
+  checkingSquares = true;
+  let fixed = false;
+  try {
+    for (const i of items.filter((x) => x.square && !squareChecked.has(x.itemId))) {
+      squareChecked.add(i.itemId);
+      try {
+        const html = await (await fetch(`https://kyou.id/items/${i.itemId}`, { credentials: "include" })).text();
+        const imageUrl = html.match(/property="og:image"\s+content="([^"]+)"/)?.[1];
+        if (!imageUrl || imageUrl === i.imageUrl.replace("/thumbnail/", "/")) continue;
+        fixed = (await send("squareCheck", { body: { itemId: i.itemId, imageUrl } })).fixed || fixed;
+      } catch {
+        // Halaman item gagal dibaca: dicoba lagi saat halaman Revisi dibuka ulang.
+      }
+    }
+  } finally {
+    checkingSquares = false;
+  }
+  if (fixed) {
+    snapshot = "";
+    await load();
+  }
+}
+
 async function load() {
   const live = $("live");
   try {
@@ -198,6 +226,7 @@ async function load() {
     snapshot = text;
     ({ items, reading, problem, queue } = fresh);
     render();
+    checkSquares();
   } catch (error) {
     live.className = "live off";
     live.textContent = `● Terputus dari Yukinoshita (${error.message})`;

@@ -54,8 +54,9 @@ Item yang perlu difoto dicek lokasinya:
 
 Untuk Plush, Keychain, Badge, Acrylic Stand, dan Miscellaneous dengan `stok:Pre Order`. Barangnya belum ada, jadi gambar tidak
 dinilai AI. Kode hanya mengecek gambar utama ukuran penuh harus 1:1 (Bad Main Image), gambarnya lebih dari satu (Image only 1), dan
-nama item. Checked tetap menunggu persetujuan. Gambar yang bukan 1:1 bisa dijadikan 1:1 di tab Bukan 1:1 halaman Revisi: latar
-putih ditambah di sisi yang kurang tanpa ada yang dipotong, lalu PNG-nya diupload lewat Image Manager.
+nama item. Checked tetap menunggu persetujuan. Item yang sudah kamu tandai Revision karena gambarnya bukan 1:1 muncul di tab
+Bukan 1:1 halaman Revisi. Di sana gambarnya bisa dijadikan 1:1: latar putih ditambah di sisi yang kurang tanpa ada yang dipotong,
+lalu PNG-nya diupload lewat Image Manager. Item keluar sendiri setelah gambar utamanya di kyou.id sudah 1:1.
 
 ### Typo judul seri
 

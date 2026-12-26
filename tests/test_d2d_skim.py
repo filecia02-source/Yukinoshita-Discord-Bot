@@ -130,6 +130,23 @@ class D2DSkimTests(unittest.TestCase):
         counts = self.fill_day("2026-12-21T19:10:00+07:00", 0, 0)
         self.assertEqual(counts, {"checked": 2, "revision": 2, "missed": 0})
 
+    def test_audit_db_comes_from_image_review(self) -> None:
+        """Revisi kelar di Image Review jam 16:00 = 111. Catatan extension: 2 item sebelum jam itu, 1 sesudahnya."""
+        with self.store._connect() as db:
+            db.execute("DELETE FROM labels")
+        self.store.set_meta(skim.D2D_LAST_REPORT_KEY, "2026-12-21T19:10:00+07:00")
+        for item_id, at in ((10, "10:00"), (11, "11:00"), (12, "17:00")):
+            with patch.object(skim, "_now", return_value=f"2026-12-22T{at}:00+07:00"):
+                self.store.set_photo_done(item_id, True, images=True)
+        kpi = {"work": "Screening", "revised": 111, "revised_target": 125, "at": "2026-12-22T16:00:00+07:00"}
+        self.store.save_kpi_day("2026-12-22", "Screening", json.dumps(kpi))
+        with patch.object(skim, "_now", return_value="2026-12-22T19:00:00+07:00"):
+            self.assertEqual(self.store.d2d_revised(), 112)
+            self.assertEqual(yukinoshita.d2d_done_lines(42, {"mode": "full_revisi", "tasks": []}), ["Audit DB (112 item)"])
+            # Sudah ada laporan hari ini: angka harian Image Review tidak bisa dipotong per jam.
+            self.store.set_meta(skim.D2D_LAST_REPORT_KEY, "2026-12-22T12:00:00+07:00")
+            self.assertEqual(self.store.d2d_revised(), 1)
+
     def test_late_mark_does_not_replace_newer_one(self) -> None:
         self.store.save_label(1, "checked", [], at="2020-01-01T00:00:00+07:00")
         self.assertEqual(self.store.count_marks("2000", "9999"), {"checked": 1, "revision": 2})

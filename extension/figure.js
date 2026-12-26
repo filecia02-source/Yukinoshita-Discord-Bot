@@ -86,7 +86,9 @@ function renderList() {
 const allowed = (url) => !hostOf(url) || chrome.permissions.contains({ origins: [`https://${hostOf(url)}/*`] });
 function bitmap(url) {
   if (!bitmaps.has(url)) {
-    const loading = fetch(url)
+    // Situs yang belum diizinkan tidak diminta sama sekali: penolakan CORS-nya tercatat sebagai error extension.
+    const loading = Promise.resolve(allowed(url))
+      .then((ok) => (ok ? fetch(url) : Promise.reject(new Error(`${hostOf(url)} belum diizinkan, tekan tombol Izinkan membaca foto dulu`))))
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`situsnya menjawab ${r.status}`))))
       .then((blob) => createImageBitmap(blob));
     loading.catch(() => bitmaps.delete(url));

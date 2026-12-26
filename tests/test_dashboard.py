@@ -136,6 +136,32 @@ class DashboardTests(unittest.TestCase):
         found = dashboard.parse(page)
         self.assertEqual((found["checked"], found["marked"], found["target"]), (1335, 1576, 1721))
 
+    def test_revisi_kelar_is_read(self) -> None:
+        page = PAGE.replace("PACE\n", "REVISI KELAR\n100%\ndari target\n111 revisi kelar · target ±125\nPACE\n")
+        found = dashboard.parse(page)
+        self.assertEqual((found["revised"], found["revised_target"]), (111, 125))
+        self.assertEqual(dashboard.parse(page.replace("111 revisi", "1.111 revisi"))["revised"], 1111)
+        self.assertNotIn("revised", dashboard.parse(PAGE))
+
+    def test_revision_mode_page(self) -> None:
+        page = """Image Review
+Revision Mode
+0j 00m efektif
+Gudang udah absen 2 batch · 4 barang belum dipilah
+REVISI KELAR
+8% dari target
+
+10 revisi kelar · target ±125
+
+PACE
+0 revisi / jam efektif
+"""
+        found = dashboard.parse(page)
+        self.assertEqual((found["work"], found["percent"], found["marked"], found["target"]), ("Revisi", "8", 10, 125))
+        self.assertEqual((found["revised"], found["mode"], found["arrival_items"]), (10, "Revision", 4))
+        self.assertTrue(dashboard.save(self.store, page, 0, NOW))
+        self.assertIn("Progress Revisi", dashboard.summary(self.store, NOW))
+
     def test_unreadable_page_keeps_last_data(self) -> None:
         self.assertTrue(dashboard.save(self.store, PAGE, 0, NOW))
         self.assertFalse(dashboard.save(self.store, "Barang ditandai memuat", 0, NOW))

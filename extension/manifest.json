@@ -6,6 +6,7 @@
   "minimum_chrome_version": "111",
   "host_permissions": [
     "http://127.0.0.1:48631/*",
+    "https://kyou.id/*",
     "https://kyoucdn.id/*",
     "https://resize.cdn.otakumode.com/*",
     "https://*.myfigurecollection.net/*",

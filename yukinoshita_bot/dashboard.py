@@ -40,6 +40,8 @@ _PATTERNS = {
     "share": rf"Porsi revision {_NUM} ?% {_NUM} dari {_NUM}",
     "split": rf"Checked {_NUM}\W{{0,6}}Revision {_NUM}",
     "arrival": rf"absen {_NUM} batch · {_NUM} barang belum dipilah",
+    "revised": rf"{_NUM} revisi kelar\s*·\s*target ±? ?{_NUM}",
+    "revised_percent": rf"Revisi kelar {_NUM} ?% dari target",
 }
 
 
@@ -54,14 +56,20 @@ def parse(text: str) -> Optional[dict]:
     for key, pattern in _PATTERNS.items():
         if match := re.search(pattern, flat, re.IGNORECASE):
             found[key] = [group or "" for group in match.groups()]
-    if "today" not in found or "marked" not in found:
+    if "today" in found and "marked" in found:
+        data: dict = {
+            "work": found["today"][0].strip().title(),
+            "percent": found["today"][1],
+            "marked": _int(found["marked"][0]),
+            "target": _int(found["marked"][1]),
+        }
+    elif "revised" in found:
+        # Revision Mode: tidak ada Barang ditandai, yang dihitung revisi kelar.
+        revised, target = map(_int, found["revised"])
+        percent = found["revised_percent"][0] if "revised_percent" in found else str(round(100 * revised / target) if target else 0)
+        data = {"work": "Revisi", "percent": percent, "marked": revised, "target": target}
+    else:
         return None
-    data: dict = {
-        "work": found["today"][0].strip().title(),
-        "percent": found["today"][1],
-        "marked": _int(found["marked"][0]),
-        "target": _int(found["marked"][1]),
-    }
     if "mode" in found:
         data["mode"], data["effective"] = found["mode"]
     if "left" in found:
@@ -80,6 +88,9 @@ def parse(text: str) -> Optional[dict]:
         data["checked"], data["revision"] = map(_int, found["split"])
     if "arrival" in found:
         data["arrival_batches"], data["arrival_items"] = map(_int, found["arrival"])
+    if "revised" in found:
+        # Kartu Revisi kelar: angka resmi Audit DB di laporan D2D.
+        data["revised"], data["revised_target"] = map(_int, found["revised"])
     return data
 
 

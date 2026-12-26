@@ -852,7 +852,14 @@ class SquareImageTests(unittest.IsolatedAsyncioTestCase):
             store.save_prediction(single, skim.decide_po((720, 720), 1), None, skim.PO_MODEL)
             other = skim.parse_item(card(8, category="Merchandise - Plush"))
             store.save_prediction(other, skim.Verdict("revision", (skim.BAD_MAIN,)), None, "haiku")
+            for item_id in (10, 11):
+                wide = skim.parse_item(card(item_id, category="Merchandise - Plush", stock="PO"))
+                store.save_prediction(wide, skim.decide_po((550, 1012)), None, skim.PO_MODEL)
             photos = Path(folder) / "foto"
+            # Hanya yang sudah kamu tandai Revision: saran yang belum ditandai dan yang kamu Checked tidak masuk.
+            self.assertEqual(store.square_list(photos), [])
+            store.save_label(7, "revision", [skim.BAD_MAIN])
+            store.save_label(11, "checked", [])
             self.assertEqual([i["itemId"] for i in store.square_list(photos)], [7])
 
             async def fake_read(url):
@@ -873,6 +880,30 @@ class SquareImageTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.open(Path(body["path"]).read_bytes()).size, (1012, 1012))
             listed = store.square_list(photos)[0]
             self.assertTrue(listed["done"])
+
+            # Gambar utama di kyou.id diganti: masih bukan 1:1 tetap di daftar, sudah 1:1 keluar.
+            class Check:
+                def __init__(self, item_id, url):
+                    self.body = {"itemId": item_id, "imageUrl": url}
+
+                async def json(self):
+                    return self.body
+
+            sizes = iter([(550, 1012), (1012, 1012)])
+
+            async def new_image(url):
+                return self.png(next(sizes))
+
+            with patch.dict("os.environ", {"YUKINOSHITA_PHOTO_DIR": str(photos)}), \
+                    patch.object(skim, "read_full_image", new_image):
+                bad = await agent._handle_square_check(Check(7, "https://evil.example/a.jpg"))
+                self.assertEqual(bad.status, 400)
+                still = _json.loads((await agent._handle_square_check(Check(7, "https://kyoucdn.id/items/a.jpg"))).text)
+                self.assertEqual(still, {"fixed": False, "size": "550x1012"})
+                self.assertEqual([i["itemId"] for i in store.square_list(photos)], [7])
+                done = _json.loads((await agent._handle_square_check(Check(7, "https://kyoucdn.id/items/b.jpg"))).text)
+                self.assertEqual(done, {"fixed": True, "size": "1012x1012"})
+                self.assertEqual(store.square_list(photos), [])
 
 
 class PreorderNameTests(unittest.IsolatedAsyncioTestCase):

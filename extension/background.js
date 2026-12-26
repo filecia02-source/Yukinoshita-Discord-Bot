@@ -1,6 +1,6 @@
 // Satu-satunya bagian yang bicara dengan bot di PC ini.
 importScripts("foto.js");
-const ROUTES = { status: "GET", items: "POST", label: "POST", suggestions: "POST", history: "GET", stop: "POST", dismiss: "POST", dashboard: "POST", gallery: "POST", auto: "POST", review: "POST", revisi: "GET", photoDone: "POST", square: "POST", locate: "POST", figures: "GET", queue: "POST" };
+const ROUTES = { status: "GET", items: "POST", label: "POST", suggestions: "POST", history: "GET", stop: "POST", dismiss: "POST", dashboard: "POST", gallery: "POST", auto: "POST", review: "POST", revisi: "GET", photoDone: "POST", square: "POST", squareCheck: "POST", locate: "POST", figures: "GET", queue: "POST" };
 const BOT_TAB_KEY = "botTab"; // { sessionId, tabId }
 let config;
 let opening = null;
@@ -440,7 +440,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (!Object.hasOwn(ROUTES, message?.route) || ["gallery", "auto", "queue"].includes(message.route)) return;
   // Hanya dari halaman Mode Revisi, bukan dari halaman web.
-  if (["photoDone", "square", "locate"].includes(message.route) && !sender.url?.startsWith(chrome.runtime.getURL(""))) return;
+  if (["photoDone", "square", "squareCheck", "locate"].includes(message.route) && !sender.url?.startsWith(chrome.runtime.getURL(""))) return;
   (message.route === "label" ? sendMark(message.body) : callBot(message.route, message.body)).then(
     (state) => sendResponse({ ok: true, state }),
     (error) => sendResponse({ ok: false, error: String(error.message || error) }),

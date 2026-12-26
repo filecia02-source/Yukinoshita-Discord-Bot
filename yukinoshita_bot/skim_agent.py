@@ -1122,6 +1122,7 @@ class SkimStore:
                 );
                 CREATE TABLE IF NOT EXISTS photo_done (item_id INTEGER PRIMARY KEY, at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS image_done (item_id INTEGER PRIMARY KEY, at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS square_fixed (item_id INTEGER PRIMARY KEY, image_url TEXT NOT NULL, at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS revision_queue (
                     item_id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, image_url TEXT NOT NULL,
                     image_count INTEGER NOT NULL, reasons TEXT NOT NULL, note TEXT NOT NULL, by TEXT NOT NULL,
@@ -1314,16 +1315,18 @@ class SkimStore:
         return result
 
     def square_list(self, folder: Path) -> list[dict]:
-        """Item PO yang gambar utamanya bukan 1:1, kecuali yang sudah kamu tandai Checked."""
+        """Item PO yang sudah kamu tandai Revision karena gambar utamanya bukan 1:1, sampai gambar utamanya di kyou.id
+        sudah 1:1. Hanya tanda Revision darimu yang masuk, supaya revisinya terhitung di KPI Image Review."""
         with self._connect() as db:
             rows = db.execute(
                 f"SELECT p.*, {auto_mark.OWNER_MARK} AS mark FROM predictions p {auto_mark.OWNER_JOINS}"
-                " WHERE p.model=? AND p.status='revision' AND p.reasons LIKE ? ORDER BY p.item_id DESC",
+                " WHERE p.model=? AND p.status='revision' AND p.reasons LIKE ?"
+                " AND p.item_id NOT IN (SELECT item_id FROM square_fixed) ORDER BY p.item_id DESC",
                 (PO_MODEL, f"%{BAD_MAIN}%"),
             ).fetchall()
         result = []
         for r in rows:
-            if r["mark"] == "checked":
+            if r["mark"] != "revision":
                 continue
             made = sorted((folder / str(r["item_id"])).glob(f"{r['item_id']}-1x1*.png"))
             result.append({
@@ -1333,6 +1336,11 @@ class SkimStore:
                 "stale": False, "done": bool(made), "squarePath": str(made[-1]) if made else "",
             })
         return result
+
+    def set_square_fixed(self, item_id: int, image_url: str) -> None:
+        """Gambar utama di kyou.id sudah diganti dengan yang 1:1: item keluar dari daftar Bukan 1:1."""
+        with self._connect() as db:
+            db.execute("INSERT OR REPLACE INTO square_fixed VALUES (?,?,?)", (item_id, image_url, _now()))
 
     def set_photo_done(self, item_id: int, done: bool, images: bool = False) -> None:
         table = "image_done" if images else "photo_done"
@@ -1512,15 +1520,30 @@ class SkimStore:
             return {**counts, "missed": 0}
         return {**{s: counts[s] - local[s] + full[s] for s in full}, "missed": missed}
 
-    def d2d_revised(self) -> int:
-        """Item yang kamu tandai Sudah diupload atau Sudah difoto untuk laporan D2D. Satu item dihitung sekali."""
+    def count_revised(self, since: str, until: str) -> int:
+        """Item yang kamu tandai Sudah diupload atau Sudah difoto dalam rentang waktu. Satu item dihitung sekali."""
         with self._connect() as db:
             return db.execute(
                 "SELECT COUNT(*) FROM (SELECT MIN(at) AS at FROM"
                 " (SELECT item_id, at FROM image_done UNION ALL SELECT item_id, at FROM photo_done) GROUP BY item_id)"
                 " WHERE at > ? AND at <= ?",
-                self.d2d_window(),
+                (since, until),
             ).fetchone()[0]
+
+    def d2d_revised(self) -> int:
+        """Audit DB untuk laporan D2D: item yang selesai direvisi.
+
+        Angka Revisi kelar di Image Review dipakai kalau terbaca hari ini, karena catatan extension bisa lebih
+        atau kurang darinya. Yang ditandai setelah halaman itu terakhir terbaca ditambahkan dari catatan extension.
+        """
+        since, until = self.d2d_window()
+        counted = self.count_revised(since, until)
+        midnight = until[:10] + "T00:00:00+07:00"
+        kpi = max((r for r in self.kpi_days(until[:10]) if "revised" in r), key=lambda r: r["at"], default=None)
+        # Laporan sudah pernah dikirim hari ini: angka harian Image Review tidak bisa dipotong per jam.
+        if kpi is None or since > midnight:
+            return counted
+        return counted - self.count_revised(midnight, until) + kpi["revised"] + self.count_revised(kpi["at"], until)
 
     def weekly_accuracy(self, since: str, until: str) -> dict[str, dict[str, int]]:
         """Keputusanmu atas saran dalam rentang waktu, per kategori. Ditolak = saran salah."""
@@ -2457,6 +2480,7 @@ class SkimAgent:
         app.router.add_post("/skim/savePhoto", self._handle_save_photo)
         app.router.add_post("/skim/photoDone", self._handle_photo_done)
         app.router.add_post("/skim/square", self._handle_square)
+        app.router.add_post("/skim/squareCheck", self._handle_square_check)
         app.router.add_post("/skim/locate", self._handle_locate)
         # Antrean dari sebelum bot mati tidak dilanjutkan diam-diam.
         self.auto_marks.cancel("bot dimulai ulang")
@@ -2740,6 +2764,20 @@ class SkimAgent:
             "path": str(saved), "from": f"{size[0]}x{size[1]}", "to": f"{side}x{side}",
             "preview": await asyncio.to_thread(square_preview, square),
         })
+
+    async def _handle_square_check(self, request: web.Request) -> web.Response:
+        """Gambar utama terbaru dari halaman item (dibaca extension). Kalau sudah 1:1, item keluar dari daftar."""
+        payload = await _read_json(request)
+        item_id, image_url = payload.get("itemId"), payload.get("imageUrl")
+        listed = any(i["itemId"] == item_id for i in self.store.square_list(photo_folder()))
+        valid = type(item_id) is int and isinstance(image_url, str) and image_url.startswith("https://kyoucdn.id/")
+        if not valid or not listed:
+            return web.json_response({"error": "item tidak ada di daftar Bukan 1:1"}, status=400)
+        size = image_size(await read_full_image(image_url))
+        fixed = size is not None and abs(size[0] - size[1]) <= SQUARE_TOLERANCE_PX
+        if fixed:
+            self.store.set_square_fixed(item_id, image_url)
+        return web.json_response({"fixed": fixed, "size": f"{size[0]}x{size[1]}" if size else ""})
 
     async def _handle_queue(self, request: web.Request) -> web.Response:
         """Antrean Revision yang baru dibaca dari Image Review."""
